@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// Measures how far a page scrolled between two frames of a scroll capture,
 /// and which parts of the frame don't scroll at all.
@@ -15,7 +16,7 @@ import Foundation
 /// top and bottom that don't.
 ///
 /// Pure arithmetic on pixels; `ScrollCaptureController` owns the decisions.
-enum ScrollFrameMatcher {
+nonisolated enum ScrollFrameMatcher {
 
     // MARK: - Samples
 
@@ -118,16 +119,13 @@ enum ScrollFrameMatcher {
         let maximumBackShift = height / 2
         let candidates = coarseCandidates(prev: prev, cur: cur, maximumShift: maximumShift,
                                           maximumBackShift: maximumBackShift, level: level)
-        var best: (shift: Int, cost: Float)?
-        var scored: [(shift: Int, cost: Float)] = []
-        for candidate in candidates {
-            for shift in max(-maximumBackShift, candidate - 6)...min(maximumShift, candidate + 6) {
-                guard let cost = bodyCost(prev: prev, cur: cur, shift: shift, rowStep: 1, level: level) else { continue }
-                scored.append((shift, cost))
-                if best == nil || cost < best!.cost { best = (shift, cost) }
-            }
+        let fineShifts = candidates.flatMap { candidate in
+            max(-maximumBackShift, candidate - 6)...min(maximumShift, candidate + 6)
         }
-        guard var chosen = best else { return nil }
+        var scored = scoreShifts(fineShifts, workPerShift: cur.values.count) { shift in
+            bodyCost(prev: prev, cur: cur, shift: shift, rowStep: 1, level: level)
+        }
+        guard var chosen = scored.min(by: { $0.cost < $1.cost }) else { return nil }
 
         // Final choice on the parts of the frame that some candidate explains.
         // A playing video, an animation or an overlay changes no matter how the
@@ -141,13 +139,14 @@ enum ScrollFrameMatcher {
         if !centers.contains(0) { centers.append(0) }
         if (-maximumBackShift...maximumShift).contains(hint), centers.allSatisfy({ abs($0 - hint) > 3 }) { centers.append(hint) }
         let (unexplained, mismatch) = unexplainedBlocks(prev: prev, cur: cur, centers: centers, groups: groups, level: level)
-        var masked: [(shift: Int, cost: Float)] = []
+        var maskedShifts: [Int] = []
         for center in centers {
-            for shift in max(-maximumBackShift, center - 2)...min(maximumShift, center + 2) where !masked.contains(where: { $0.shift == shift }) {
-                if let cost = maskedCost(prev: prev, cur: cur, shift: shift, groups: groups, excluding: unexplained, level: level) {
-                    masked.append((shift, cost))
-                }
+            for shift in max(-maximumBackShift, center - 2)...min(maximumShift, center + 2) where !maskedShifts.contains(shift) {
+                maskedShifts.append(shift)
             }
+        }
+        let masked = scoreShifts(maskedShifts, workPerShift: cur.values.count) { shift in
+            maskedCost(prev: prev, cur: cur, shift: shift, groups: groups, excluding: unexplained, level: level)
         }
         if let robust = masked.min(by: { $0.cost < $1.cost }) {
             chosen = robust
@@ -708,6 +707,24 @@ enum ScrollFrameMatcher {
         return (select(prev), select(cur), keep)
     }
 
+    /// Shifts are independent. Evaluate batches in parallel but collect them in
+    /// input order so equal costs keep the same tie-breaking order.
+    private static func scoreShifts(_ shifts: [Int], workPerShift: Int,
+                                    cost: @Sendable (Int) -> Float?) -> [(shift: Int, cost: Float)] {
+        let batchCount = min(8, shifts.count, max(1, shifts.count * workPerShift / 100_000))
+        guard batchCount > 1 else {
+            return shifts.compactMap { shift in cost(shift).map { (shift, $0) } }
+        }
+        let batches = OSAllocatedUnfairLock(initialState: Array(repeating: [(shift: Int, cost: Float)](), count: batchCount))
+        DispatchQueue.concurrentPerform(iterations: batchCount) { batch in
+            let begin = batch * shifts.count / batchCount
+            let end = (batch + 1) * shifts.count / batchCount
+            let scores = shifts[begin..<end].compactMap { shift in cost(shift).map { (shift, $0) } }
+            batches.withLock { $0[batch] = scores }
+        }
+        return batches.withLock { $0.flatMap { $0 } }
+    }
+
     /// Coarse search on 4×-reduced rows; returns a few promising shifts.
     static func coarseCandidates(prev: Features, cur: Features, maximumShift: Int, maximumBackShift: Int,
                                  level: Float) -> [Int] {
@@ -731,11 +748,9 @@ enum ScrollFrameMatcher {
         let a = Features(width: width, height: rows, values: reduce(prev))
         let b = Features(width: width, height: rows, values: reduce(cur))
         let limit = maximumShift / factor, backLimit = maximumBackShift / factor
-        var costs: [(shift: Int, cost: Float)] = []
-        for shift in -backLimit...limit {
-            guard let cost = bodyCost(prev: a, cur: b, shift: shift, rowStep: 1, level: level, rowScale: factor) else { continue }
-            costs.append((shift * factor, cost))
-        }
+        let costs = scoreShifts(Array(-backLimit...limit), workPerShift: b.values.count) { shift in
+            bodyCost(prev: a, cur: b, shift: shift, rowStep: 1, level: level, rowScale: factor)
+        }.map { (shift: $0.shift * factor, cost: $0.cost) }
         // Local minima, lowest first, at least 3 coarse steps apart.
         let sorted = costs.sorted { $0.cost < $1.cost }
         var picks: [Int] = []
