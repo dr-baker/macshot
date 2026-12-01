@@ -5208,6 +5208,16 @@ class OverlayView: NSView {
 
     // MARK: - Annotation Controls
 
+    private func editorShapeDragBounds() -> NSRect? {
+        guard let editor = self as? EditorView, editor.stitchDocument == nil,
+              selectedAnnotations.count == 1, let mark = selectedAnnotations.first,
+              mark.rotation == 0, [.rectangle, .filledRectangle, .ellipse].contains(mark.tool)
+        else { return nil }
+        // Include the selection glow, rotation handle above the box and delete button at its right.
+        let padding = mark.strokeWidth + 40
+        return mark.boundingRect.insetBy(dx: -padding, dy: -padding)
+    }
+
     private func drawAnnotationControls(for annotation: Annotation, fullControls: Bool = true) {
         // Arrow, line, and measure: show only 2 endpoint handles, no bounding box
         if annotation.tool == .arrow || annotation.tool == .line || annotation.tool == .measure {
@@ -5450,21 +5460,10 @@ class OverlayView: NSView {
             rotBorder.lineWidth = 1.5
             rotBorder.stroke()
 
-            // White rotate icon
-            let cfg = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-            if let img = NSImage(
-                systemSymbolName: "arrow.triangle.2.circlepath",
-                accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
-            {
-                let tinted = NSImage(size: img.size, flipped: false) { rect in
-                    img.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
-                    NSColor.white.setFill()
-                    rect.fill(using: .sourceAtop)
-                    return true
-                }
-                tinted.draw(in: NSRect(
-                    x: rotRect.midX - img.size.width / 2 + 0.5, y: rotRect.midY - img.size.height / 2,
-                    width: img.size.width, height: img.size.height))
+            if let icon = Self.rotateControlIcon {
+                icon.draw(in: NSRect(x: rotRect.midX - icon.size.width / 2 + 0.5,
+                                     y: rotRect.midY - icon.size.height / 2,
+                                     width: icon.size.width, height: icon.size.height))
             }
         }
 
@@ -5742,6 +5741,21 @@ class OverlayView: NSView {
         context.cgContext.restoreGState()
     }
 
+    private static let rotateControlIcon = controlIcon("arrow.triangle.2.circlepath", color: .white)
+    private static let deleteControlIcon = controlIcon("xmark", color: NSColor(red: 1, green: 0.4, blue: 0.4, alpha: 1))
+
+    private static func controlIcon(_ name: String, color: NSColor) -> NSImage? {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
+        guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration) else { return nil }
+        return NSImage(size: symbol.size, flipped: false) { bounds in
+            symbol.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1)
+            color.setFill()
+            bounds.fill(using: .sourceAtop)
+            return true
+        }
+    }
+
     /// Draw a single-annotation delete circle — dark fill, red border, red xmark icon.
     private func drawDeleteCircle(in rect: NSRect) {
         // Dark fill
@@ -5753,20 +5767,10 @@ class OverlayView: NSView {
         let border = NSBezierPath(ovalIn: rect.insetBy(dx: 0.75, dy: 0.75))
         border.lineWidth = 1.5
         border.stroke()
-        // Red xmark icon
-        let iconCfg = NSImage.SymbolConfiguration(pointSize: 9, weight: .bold)
-        if let xImg = NSImage(systemSymbolName: "xmark", accessibilityDescription: nil)?
-            .withSymbolConfiguration(iconCfg) {
-            let tinted = NSImage(size: xImg.size, flipped: false) { r in
-                xImg.draw(in: r)
-                NSColor(red: 1.0, green: 0.4, blue: 0.4, alpha: 1.0).setFill()
-                r.fill(using: .sourceAtop)
-                return true
-            }
-            tinted.draw(in: NSRect(x: rect.midX - xImg.size.width / 2,
-                                    y: rect.midY - xImg.size.height / 2,
-                                    width: xImg.size.width, height: xImg.size.height),
-                        from: .zero, operation: .sourceOver, fraction: 1.0)
+        if let icon = Self.deleteControlIcon {
+            icon.draw(in: NSRect(x: rect.midX - icon.size.width / 2, y: rect.midY - icon.size.height / 2,
+                                 width: icon.size.width, height: icon.size.height),
+                      from: .zero, operation: .sourceOver, fraction: 1)
         }
     }
 
@@ -7232,6 +7236,8 @@ class OverlayView: NSView {
                 if !didMoveAnnotation {
                     preMoveSnapshots = selectedAnnotations.map { ($0, $0.clone()) }
                 }
+                let oldBounds = editorShapeDragBounds()
+                let previousGuideX = snapGuideX, previousGuideY = snapGuideY
                 let rawDx = canvasPoint.x - annotationDragStart.x
                 let rawDy = canvasPoint.y - annotationDragStart.y
                 // For single selection, apply snap; for multi, just move raw
@@ -7258,7 +7264,24 @@ class OverlayView: NSView {
                 }
                 didMoveAnnotation = true
                 cachedCompositedImage = nil
-                needsDisplay = true
+                if let oldBounds {
+                    let movedBounds = oldBounds.offsetBy(dx: finalDx, dy: finalDy)
+                    setNeedsDisplay(oldBounds.union(movedBounds))
+                    if snapGuideX != previousGuideX {
+                        for x in [previousGuideX, snapGuideX].compactMap({ $0 }) {
+                            setNeedsDisplay(NSRect(x: x - 2, y: selectionRect.minY - 2, width: 4,
+                                                   height: selectionRect.height + 4))
+                        }
+                    }
+                    if snapGuideY != previousGuideY {
+                        for y in [previousGuideY, snapGuideY].compactMap({ $0 }) {
+                            setNeedsDisplay(NSRect(x: selectionRect.minX - 2, y: y - 2,
+                                                   width: selectionRect.width + 4, height: 4))
+                        }
+                    }
+                } else {
+                    needsDisplay = true
+                }
             } else if isDraggingSelection {
                 let previousRect = selectionRect
                 var moved = selectionRect
@@ -9733,7 +9756,11 @@ class OverlayView: NSView {
             annotationDragStart = point
             cachedAnnotationLayerExcludingSelected = buildAnnotationLayer(excluding: Set(selectedAnnotations.map { ObjectIdentifier($0) }))
             NSCursor.closedHand.set()
-            needsDisplay = true
+            if let shapeBounds = editorShapeDragBounds() {
+                setNeedsDisplay(shapeBounds)
+            } else {
+                needsDisplay = true
+            }
             return true
         }
         return false
@@ -10817,7 +10844,8 @@ class OverlayView: NSView {
     /// of ALL highlights, so it's drawn live in the draw pass over this static
     /// layer rather than baked here (which would dim using stale positions and
     /// double up with the live pass).
-    private func buildAnnotationLayer(excluding: Set<ObjectIdentifier>) -> NSImage {
+    private func buildAnnotationLayer(excluding: Set<ObjectIdentifier>) -> NSImage? {
+        guard !isEditorMode else { return nil }
         let filtered = annotations.filter { !excluding.contains(ObjectIdentifier($0)) }
         return renderAnnotationBitmap(annotations: filtered, skipHighlightDim: true)
     }
