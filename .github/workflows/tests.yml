@@ -22,6 +22,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v5
 
+      - name: Test the profiling controller
+        run: python3 scripts/test-macshotctl.py
+
       - name: Select Xcode
         run: |
           # Match the release build's toolchain so the tests see the same SDK.
