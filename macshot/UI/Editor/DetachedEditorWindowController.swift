@@ -675,6 +675,7 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     private struct HistorySave {
         let image: NSImage
         let annotationData: CaptureAnnotationData?
+        var frozenImage: HistoryImageSnapshot.Image? = nil
         let undoState: UUID
         let editState: CaptureEditState
         let revision: UInt64
@@ -729,10 +730,10 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         }
         if let id = historyEntryID, history.containsEntry(id: id) {
             history.updateEntry(id: id, compositedImage: finalImage, rawImage: data?.rawImage,
-                annotations: data?.annotations, editState: data?.editState, completion: finished)
+                annotations: data?.annotations, editState: data?.editState, frozenImage: save.frozenImage, completion: finished)
         } else {
             historyEntryID = history.add(image: finalImage, rawImage: data?.rawImage,
-                annotations: data?.annotations, editState: data?.editState, completion: finished)
+                annotations: data?.annotations, editState: data?.editState, frozenImage: save.frozenImage, completion: finished)
             if historyEntryID != nil {
                 topBar?.onDone = { [weak self] in self?.commitToHistory() }
             }
@@ -809,8 +810,9 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
     func overlayViewDidCancel() { window?.performClose(nil) }
 
     func overlayViewDidConfirm() {
-        guard let save = captureHistorySave() else { return }
-        ImageEncoder.copyToClipboard(save.image)
+        let requestStart = ProcessInfo.processInfo.systemUptime
+        guard var save = captureHistorySave() else { return }
+        save.frozenImage = ImageEncoder.copyToClipboard(save.image, requestStart: requestStart)
         playCopySound()
         autoSaveToHistoryIfNeeded(save)
         if UserDefaults.standard.bool(forKey: "closeEditorAfterCopy") {
@@ -876,12 +878,12 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestQuickSave() {
-        guard let save = captureHistorySave() else { return }
+        guard var save = captureHistorySave() else { return }
 
         let mode = QuickCaptureMode.current
 
         if mode.shouldCopyImage {
-            ImageEncoder.copyToClipboard(save.image)
+            save.frozenImage = ImageEncoder.copyToClipboard(save.image)
         }
         if mode.shouldSave {
             ImageSaveService.saveToConfiguredFolder(
@@ -1068,7 +1070,8 @@ private class AddCaptureOverlayHandler: NSObject, OverlayWindowControllerDelegat
         onCancel?()
     }
 
-    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?) {
+    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?,
+                           annotationData: CaptureAnnotationData?, frozenImage: HistoryImageSnapshot.Image?) {
         let image = capturedImage ?? overlayCrossScreenImage(controller)
         dismissOverlays()
         if let image = image {

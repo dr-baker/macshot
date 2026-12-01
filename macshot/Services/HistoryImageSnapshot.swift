@@ -44,6 +44,7 @@ struct HistoryImageSnapshot: Sendable {
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
                 throw CocoaError(.fileWriteUnknown)
             }
+            context.setBlendMode(.copy)  // The destination is a fresh, empty bitmap.
             context.interpolationQuality = .high
             context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
             guard let result = context.makeImage() else { throw CocoaError(.fileWriteUnknown) }
@@ -94,8 +95,9 @@ struct HistoryImageSnapshot: Sendable {
         return total
     }
 
-    @MainActor init(image: NSImage, rawImage: NSImage?, annotations: [Annotation]?, editState: CaptureEditState?) throws {
-        composited = try Image(image)
+    @MainActor init(image: NSImage, rawImage: NSImage?, annotations: [Annotation]?, editState: CaptureEditState?,
+                    frozenImage: Image? = nil) throws {
+        composited = try frozenImage ?? Image(image)
         let needsAnnotations = !(annotations?.isEmpty ?? true)
         let needsEditState = editState?.hasEditableContent == true
         if needsAnnotations || needsEditState {

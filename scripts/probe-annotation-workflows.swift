@@ -339,15 +339,21 @@ final class AnnotationWorkflowsProbe: NSObject, NSApplicationDelegate {
         return nil
     }
 
-    private var popoverWindows: [NSWindow] {
-        NSApp.windows.filter { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }
+    // The editor presents this content inside its own window. Other hosts can
+    // use an NSPopover. Locate the actual scale view in either window tree.
+    private var scalePopover: MeasureScalePopoverView? {
+        for window in NSApp.orderedWindows where window.isVisible {
+            if let root = window.contentView,
+               let scale = find(MeasureScalePopoverView.self, in: root, where: { !$0.isHiddenOrHasHiddenAncestor }) {
+                return scale
+            }
+        }
+        return nil
     }
 
     private func popoverView<T: NSView>(_ type: T.Type, where predicate: (T) -> Bool) -> T? {
-        for window in popoverWindows {
-            if let root = window.contentView, let found = find(type, in: root, where: predicate) { return found }
-        }
-        return nil
+        guard let scalePopover else { return nil }
+        return find(type, in: scalePopover, where: predicate)
     }
 
     private func popoverButton(titled title: String) -> NSButton? {
@@ -393,8 +399,8 @@ final class AnnotationWorkflowsProbe: NSObject, NSApplicationDelegate {
     }
 
     private func snapPopover(_ name: String) {
-        guard let window = popoverWindows.last, let content = window.contentView else { return log("no popover for \(name)") }
-        write(content.superview ?? content, name)
+        guard let scalePopover else { return fail("no measure scale controls for \(name)") }
+        write(scalePopover, name)
     }
 
     private func snapSheet(_ window: NSWindow, _ name: String) {

@@ -1,5 +1,6 @@
 import AVFoundation
 import CoreImage
+import os
 import XCTest
 
 final class VideoStudioMediaTests: XCTestCase {
@@ -40,10 +41,10 @@ final class VideoStudioMediaTests: XCTestCase {
 
     func testWriterReportsTheFirstFramesHostTime() async throws {
         let queue = DispatchQueue(label: "test.writer")
-        let started = Locked<CMTime?>(nil)
+        let started = OSAllocatedUnfairLock<CMTime?>(initialState: nil)
         let writer = try MP4WriterSession.make(queue: queue, url: directory.appendingPathComponent("a.mp4"),
             width: 64, height: 64, fps: 30, recordSystemAudio: false, recordMicAudio: false,
-            onSessionStart: { started.value = $0 })
+            onSessionStart: { time in started.withLock { $0 = time } })
         let pixels = try RecordingMediaFixture.pixels()
         for tick in 0..<5 {
             let time = CMTime(value: 3000 + Int64(tick), timescale: 30)
@@ -51,7 +52,7 @@ final class VideoStudioMediaTests: XCTestCase {
         }
         writer.requestStop(atSourceTime: CMTime(value: 3005, timescale: 30))
         try await writer.finish()
-        XCTAssertEqual(started.value?.seconds ?? 0, 100, accuracy: 0.0001)
+        XCTAssertEqual(started.withLock { $0 }?.seconds ?? 0, 100, accuracy: 0.0001)
     }
 
     func testCameraRecorderAlignsToTheScreenAndRemovesPauses() async throws {
@@ -200,16 +201,5 @@ final class VideoStudioMediaTests: XCTestCase {
         XCTAssertLessThan(corner.greenComponent, 0.2)
         let center = try XCTUnwrap(rep.colorAt(x: rep.pixelsWide / 2, y: rep.pixelsHigh / 2)?.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(center.greenComponent, 0.5, "the recording fills the frame's center")
-    }
-}
-
-/// Minimal thread-safe box for test callbacks.
-final class Locked<Value>: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stored: Value
-    init(_ value: Value) { stored = value }
-    var value: Value {
-        get { lock.lock(); defer { lock.unlock() }; return stored }
-        set { lock.lock(); stored = newValue; lock.unlock() }
     }
 }
