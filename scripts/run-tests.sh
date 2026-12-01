@@ -17,6 +17,10 @@ test_args=(
   -parallel-testing-enabled NO
   CODE_SIGNING_ALLOWED=NO
 )
+# Coverage counters inside per-pixel loops distort render and encode timings.
+if [[ "${MACSHOT_PROFILE:-0}" == 1 ]]; then
+  test_args+=(-enableCodeCoverage NO)
+fi
 if [[ -n "${MACSHOT_TEST_DERIVED_DATA:-}" ]]; then
   test_args+=(-derivedDataPath "$MACSHOT_TEST_DERIVED_DATA")
 fi

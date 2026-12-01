@@ -186,10 +186,14 @@ accepts it. Enable the URL scheme in Macshot settings to use those actions.
 scripts/macshotctl status
 scripts/macshotctl action open "/absolute/path/to/fixture.png"
 scripts/macshotctl windows
+scripts/macshotctl menu Edit
 scripts/macshotctl sample /tmp/macshot-cpu.txt --seconds 5
 scripts/macshotctl timings --seconds 30 > /tmp/macshot-capture.ndjson
 scripts/macshotctl capture-summary /tmp/macshot-capture.ndjson
 ```
+
+Use `menu` to discover the available app menus. Pass the displayed names and
+`--press` to invoke an enabled command, such as `macshotctl menu Edit Undo --press`.
 
 Start `timings` in a second terminal before taking a capture. The event marking
 “overlays installed and shown — INTERACTIVE” measures from Macshot's capture
@@ -218,8 +222,9 @@ case met the target.
 
 `probe clipboard` drives a synthetic Command-C through the editor and reads PNG
 and TIFF from a private pasteboard. `probe editor-move` times moving an annotation through the next rendered frame on a synthetic 1920×1080 canvas. `probe history-menu` measures first and
-repeat menu preparation with 100 synthetic captures. These use Debug XCTest
-by default. Set `CONFIGURATION=Release` for optimized runs and `MACSHOT_TEST_DERIVED_DATA` to give concurrent builds separate directories. `probe annotation` checks editing workflows in an isolated native
+repeat menu preparation with 100 synthetic captures. These timing probes use Release XCTest with code coverage disabled. Set
+`CONFIGURATION=Debug` to inspect a Debug build or `MACSHOT_TEST_DERIVED_DATA` to
+give concurrent builds separate directories. `probe annotation` checks editing workflows in an isolated native
 app. `probe ocr` exercises the sandboxed service, `probe history` opens the
 interactive history harness, and `probe video /absolute/path/to/fixture.mp4`
 opens the video editor harness.

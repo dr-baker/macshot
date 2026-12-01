@@ -13,6 +13,7 @@ if (( $# == 0 )); then set -- ClipboardLatencyTests; fi
 profile_summary=$(mktemp "${TMPDIR:-/tmp}/macshot-profile-summary.XXXXXX")
 trap 'rm -f "$profile_summary"' EXIT
 export CONFIGURATION="${CONFIGURATION:-Debug}"
+export MACSHOT_PROFILE=1
 export MACSHOT_KEEP_TEST_RESULTS=1
 export TEST_RUNNER_MACSHOT_CLIPBOARD_BENCHMARK=1
 export TEST_RUNNER_MACSHOT_SETTLED_COPY_BENCHMARK=1

@@ -154,6 +154,9 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("status", help="print installed build and running PID")
     commands.add_parser("windows", help="inspect the dev app's visible accessibility windows")
+    menu = commands.add_parser("menu", help="inspect or invoke the dev app's native menu commands")
+    menu.add_argument("path", nargs="*", help="menu title followed by item or submenu titles")
+    menu.add_argument("--press", action="store_true", help="invoke the selected enabled item")
     action = commands.add_parser("action", help="dispatch a URL to the installed dev app")
     action.add_argument("name", choices=ACTIONS)
     action.add_argument("value", nargs="?", help="path for open, ID for edit, optional language for ocr-translate")
@@ -188,6 +191,37 @@ def main():
                 win => ({title: win.name(), role: win.role(), position: win.position(), size: win.size()}))})
         }"""
         return json.loads(output("osascript", "-l", "JavaScript", "-e", query, str(pid)))
+    if args.command == "menu":
+        pid = status()["pid"]
+        if not pid:
+            parser.error("Macshot Pro Dev must be running")
+        if args.press and len(args.path) < 2:
+            parser.error("--press requires a menu and an item")
+        query = """function run(argv) {
+            const [pid, mode, ...path] = argv
+            const proc = Application("System Events").applicationProcesses.whose({unixId: Number(pid)})()[0]
+            const top = proc.menuBars[0].menuBarItems
+            if (!path.length) return JSON.stringify(top.name().filter(name => name && name !== "Apple"))
+            if (path[0] === "Apple") throw Error("Choose an application menu")
+            let item = top.byName(path[0])
+            if (!item.exists()) throw Error("Unknown menu: " + path[0])
+            for (const title of path.slice(1)) {
+                if (!item.menus.length) throw Error("No submenu under " + item.name())
+                item = item.menus[0].menuItems.byName(title)
+                if (!item.exists()) throw Error("Unknown menu item: " + title)
+            }
+            if (mode === "press") {
+                if (item.menus.length || !item.enabled()) throw Error("Choose an enabled command")
+                item.click()
+                return JSON.stringify({invoked: path})
+            }
+            if (!item.menus.length) return JSON.stringify({name: item.name(), enabled: item.enabled()})
+            const items = item.menus[0].menuItems
+            const names = items.name(), enabled = items.enabled()
+            return JSON.stringify(names.map((name, i) => ({name, enabled: enabled[i]})).filter(i => i.name))
+        }"""
+        return json.loads(output("osascript", "-l", "JavaScript", "-e", query, "--", str(pid),
+                                 "press" if args.press else "list", *args.path))
     if args.command == "action":
         key = {"open": "file", "edit": "id", "ocr-translate": "target"}.get(args.name)
         if (args.value and not key) or (args.name in ("open", "edit") and not args.value):
@@ -228,6 +262,9 @@ def main():
         return compare(args)
     test_probes = {"history-menu": ("HISTORY", "ScreenshotHistoryTests/testRecentMenuBenchmark"),
                    "editor-move": ("EDITOR_MOVE", "EditorAnnotationMoveTests")}
+    if args.name in test_probes or args.name == "clipboard":
+        os.environ.setdefault("CONFIGURATION", "Release")
+        os.environ["MACSHOT_PROFILE"] = "1"
     if args.name in test_probes:
         if args.args:
             parser.error(args.name + " takes no arguments")
