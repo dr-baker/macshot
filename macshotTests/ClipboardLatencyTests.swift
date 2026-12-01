@@ -71,13 +71,13 @@ final class ClipboardLatencyTests: XCTestCase {
                                 }
                             } else { state = view.captureEditState() }
                             let raw = view.captureSelectedRegionRaw(), annotations = view.annotations.map { $0.clone() }
-                            ImageEncoder.copyToClipboard(output, pasteboard: board) { success in
+                            let frozen = ImageEncoder.copyToClipboard(output, pasteboard: board) { success in
                                 XCTAssertTrue(success)
                                 XCTAssertNotNil(board.data(forType: .png)); XCTAssertNotNil(board.data(forType: .tiff))
                                 elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
                                 copied.fulfill()
                             }
-                            history.add(image: output, rawImage: raw, annotations: annotations, editState: state) { success in
+                            history.add(image: output, rawImage: raw, annotations: annotations, editState: state, frozenImage: frozen) { success in
                                 XCTAssertTrue(success); saved.fulfill()
                             }
                         } catch { XCTFail("\(error)"); copied.fulfill(); saved.fulfill() }
@@ -211,14 +211,14 @@ final class ClipboardLatencyTests: XCTestCase {
                         let output = try XCTUnwrap(ScreenshotPresentation(view: view).render(composite))
                         let raw = annotated ? view.captureSelectedRegionRaw() : nil
                         let annotations = annotated ? view.annotations.map { $0.clone() } : nil
-                        ImageEncoder.copyToClipboard(output, pasteboard: board) { success in
+                        let frozen = ImageEncoder.copyToClipboard(output, pasteboard: board) { success in
                             XCTAssertTrue(success)
                             XCTAssertNotNil(board.data(forType: .png))
                             XCTAssertNotNil(board.data(forType: .tiff))
                             elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
                             copied.fulfill()
                         }
-                        history.add(image: output, rawImage: raw, annotations: annotations) { success in
+                        history.add(image: output, rawImage: raw, annotations: annotations, frozenImage: frozen) { success in
                             XCTAssertTrue(success)
                             saved.fulfill()
                         }

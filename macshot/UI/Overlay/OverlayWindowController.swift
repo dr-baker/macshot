@@ -63,7 +63,8 @@ private final class ScreenshotOverlayRootView: NSView {
 @MainActor
 protocol OverlayWindowControllerDelegate: AnyObject {
     func overlayDidCancel(_ controller: OverlayWindowController)
-    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?)
+    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?,
+                           annotationData: CaptureAnnotationData?, frozenImage: HistoryImageSnapshot.Image?)
     func overlayDidRequestPin(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?, source: PinSource?)
     func overlayDidRequestOCR(_ controller: OverlayWindowController, result: OCRScanResult, image: NSImage?)
     func overlayDidRequestUpload(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?)
@@ -811,9 +812,6 @@ class OverlayWindowController {
         return image
     }
 
-    private func copyImageToClipboard(_ image: NSImage) {
-        ImageEncoder.copyToClipboard(image)
-    }
 
 }
 
@@ -846,6 +844,7 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidConfirm() {
+        let requestStart = ProcessInfo.processInfo.systemUptime
         if overlayView?.selectionOnlyMode == true {
             finishRawSelection(selectionRect)
             return
@@ -857,9 +856,9 @@ extension OverlayWindowController: OverlayViewDelegate {
         dismiss()
 
         // Copy button / Cmd+C always copies to clipboard
-        ImageEncoder.copyToClipboard(finalImage)
+        let frozenImage = ImageEncoder.copyToClipboard(finalImage, requestStart: requestStart)
 
-        overlayDelegate?.overlayDidConfirm(self, capturedImage: finalImage, annotationData: annotationData)
+        overlayDelegate?.overlayDidConfirm(self, capturedImage: finalImage, annotationData: annotationData, frozenImage: frozenImage)
     }
 
     func overlayViewDidRequestPin() {
@@ -941,7 +940,7 @@ extension OverlayWindowController: OverlayViewDelegate {
                 self.playCopySound()
                 let img = image
                 self.dismiss()
-                self.overlayDelegate?.overlayDidConfirm(self, capturedImage: img, annotationData: annotationData)
+                self.overlayDelegate?.overlayDidConfirm(self, capturedImage: img, annotationData: annotationData, frozenImage: nil)
             },
             onDismiss: { [weak self] in
                 self?.overlayWindow?.level = savedLevel
@@ -1174,9 +1173,7 @@ extension OverlayWindowController: OverlayViewDelegate {
 
                 DispatchQueue.main.async {
                     let mode = QuickCaptureMode.current
-                    if mode.shouldCopyImage {
-                        self.copyImageToClipboard(finalNSImage)
-                    }
+                    let frozenImage = mode.shouldCopyImage ? ImageEncoder.copyToClipboard(finalNSImage) : nil
                     if mode.shouldSave {
                         ImageSaveService.saveToConfiguredFolder(
                             finalNSImage,
@@ -1186,7 +1183,7 @@ extension OverlayWindowController: OverlayViewDelegate {
                     }
                     self.playCopySound()
                     self.dismiss()
-                    self.overlayDelegate?.overlayDidConfirm(self, capturedImage: finalNSImage, annotationData: nil)
+                    self.overlayDelegate?.overlayDidConfirm(self, capturedImage: finalNSImage, annotationData: nil, frozenImage: frozenImage)
                 }
             } catch {
                 #if DEBUG
@@ -1213,12 +1210,10 @@ extension OverlayWindowController: OverlayViewDelegate {
 
         let mode = QuickCaptureMode.current
 
-        if mode.shouldCopyImage {
-            ImageEncoder.copyToClipboard(image)
-        }
+        let frozenImage = mode.shouldCopyImage ? ImageEncoder.copyToClipboard(image) : nil
         playCopySound()
 
-        overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData)
+        overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData, frozenImage: frozenImage)
 
         if mode.shouldSave {
             ImageSaveService.saveToConfiguredFolder(
@@ -1236,7 +1231,7 @@ extension OverlayWindowController: OverlayViewDelegate {
         let annotationData = currentAnnotationDataForHistory()
 
         dismiss()
-        overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData)
+        overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData, frozenImage: nil)
         ImageSaveService.saveToConfiguredFolder(
             image,
             windowTitle: capturedWindowTitle,
@@ -1273,7 +1268,7 @@ extension OverlayWindowController: OverlayViewDelegate {
             if success {
                 self.playCopySound()
                 self.dismiss()
-                self.overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData)
+                self.overlayDelegate?.overlayDidConfirm(self, capturedImage: image, annotationData: annotationData, frozenImage: nil)
             } else {
                 // Save cancelled — return to the active capture, mouse-interactive.
                 self.overlayWindow?.ignoresMouseEvents = false

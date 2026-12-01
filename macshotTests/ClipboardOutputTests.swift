@@ -95,6 +95,98 @@ final class ClipboardOutputTests: XCTestCase {
         }
     }
 
+    func testParallelClipboardPNGMatchesImageIOAcrossBands() throws {
+        // Odd row width and uneven band heights exercise alignment and boundaries.
+        let width = 769, height = 513
+        for spaceName in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let space = try XCTUnwrap(CGColorSpace(name: spaceName))
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let raw = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            for y in 0..<height {
+                // Include repeated rows eligible for Up as well as high entropy rows.
+                let sampleY = y.isMultiple(of: 3) ? max(0, y - 1) : y
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    let alpha = (x + sampleY) % 256
+                    raw[i] = UInt8((x * 37 + sampleY * 17) % (alpha + 1))
+                    raw[i + 1] = UInt8((x + sampleY * 9) % (alpha + 1))
+                    raw[i + 2] = UInt8((x * 3 + sampleY) % (alpha + 1))
+                    raw[i + 3] = UInt8(alpha)
+                }
+            }
+            let pixels = try XCTUnwrap(context.makeImage())
+            let fast = try XCTUnwrap(ClipboardPNG.encode(pixels))
+            let reference = try XCTUnwrap(ImageEncoder.encodeWithCGImageDestination(
+                cgImage: pixels, type: "public.png", lossyQuality: nil))
+            XCTAssertEqual(try bytes(try XCTUnwrap(NSImage(data: fast))),
+                           try bytes(try XCTUnwrap(NSImage(data: reference))))
+            let source = try XCTUnwrap(CGImageSourceCreateWithData(fast as CFData, nil))
+            let output = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+            XCTAssertEqual(output.colorSpace?.name, spaceName)
+        }
+    }
+
+    func testClipboardPNGCompressesTwoDimensionalGradients() throws {
+        let width = 1024, height = 512
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height,
+                bitsPerComponent: 8, bytesPerRow: width * 4, space: try XCTUnwrap(CGColorSpace(name: name)),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let bytes = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+            for y in 0..<height {
+                for x in 0..<width {
+                    let i = (y * width + x) * 4
+                    bytes[i] = UInt8(truncatingIfNeeded: x)
+                    bytes[i + 1] = UInt8(truncatingIfNeeded: y)
+                    bytes[i + 2] = UInt8(truncatingIfNeeded: x + y)
+                    bytes[i + 3] = 255
+                }
+            }
+            let image = try XCTUnwrap(context.makeImage())
+            let encoded = try XCTUnwrap(ClipboardPNG.encode(image))
+            let reference = try XCTUnwrap(ImageEncoder.encodeWithCGImageDestination(cgImage: image,
+                type: "public.png", lossyQuality: nil, pngFilter: Int(IMAGEIO_PNG_FILTER_UP | IMAGEIO_PNG_FILTER_SUB)))
+            XCTAssertLessThan(encoded.count, 2 * reference.count)
+            XCTAssertEqual(try self.bytes(try XCTUnwrap(NSImage(data: encoded))),
+                           try self.bytes(try XCTUnwrap(NSImage(data: reference))))
+        }
+    }
+
+    func testBeautifyWindowBackdropMatchesFullCanvas() throws {
+        let size = CGSize(width: 960, height: 640)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 960, height: 640, bitsPerComponent: 8,
+            bytesPerRow: 960 * 4, space: CGColorSpace(name: CGColorSpace.displayP3)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(srgbRed: 0.7, green: 0.2, blue: 0.3, alpha: 0.6))
+        context.fill(CGRect(x: 30, y: 40, width: 900, height: 520))
+        let source = NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: size)
+        for backdrop in ["mesh", "wallpaper", "clear"] {
+            var config = BeautifyConfig(padding: 13.25, cornerRadius: 11.5, shadowRadius: 17)
+            if backdrop == "wallpaper" {
+                config.customBackgroundImage = source
+                config.prepareBackgroundCache()
+            }
+            config.backgroundEnabled = backdrop != "clear"
+            let reference = try bytes(BeautifyRenderer.renderWindow(image: source, config: config, skipHiddenBackdrop: false))
+            let result = try bytes(BeautifyRenderer.renderWindow(image: source, config: config))
+            XCTAssertEqual(reference.count, result.count)
+            let maxDifference = reference.withUnsafeBytes { (before: UnsafeRawBufferPointer) in
+                result.withUnsafeBytes { (after: UnsafeRawBufferPointer) in
+                    var color = 0, alpha = 0
+                    for index in 0..<min(before.count, after.count) where before[index] != after[index] {
+                        let delta = abs(Int(before[index]) - Int(after[index]))
+                        if index % 4 == 3 { alpha = max(alpha, delta) } else { color = max(color, delta) }
+                    }
+                    return (color, alpha)
+                }
+            }
+            XCTAssertLessThanOrEqual(maxDifference.0, 1, backdrop)
+            XCTAssertEqual(maxDifference.1, 0, backdrop)
+        }
+    }
+
     private func wideGamutRetinaSource() throws -> NSImage {
         let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 120, bitsPerComponent: 8,
             bytesPerRow: 160 * 4, space: CGColorSpace(name: CGColorSpace.displayP3)!,

@@ -64,6 +64,47 @@ final class HistoryTransactionTests: XCTestCase {
         XCTAssertEqual(probes.map { ImageProbe.describePixel(bitmap: savedPixels, x: $0.x, y: $0.y) }, originalColors)
     }
 
+    func testHistoryKeepsNativePixelsWhenClipboardDownscalesTheSameSnapshot() async throws {
+        let history = history()
+        let board = NSPasteboard(name: .init("macshot.tests.\(UUID().uuidString)"))
+        defer { board.releaseGlobally() }
+        let source = ImageProbe.quadrantImage(width: 160, height: 120)
+        source.size = NSSize(width: 80, height: 60)
+        let copied = expectation(description: "Clipboard is ready")
+        try withDefaults(["downscaleRetina": true, "imageFormat": "png", "historySize": 10]) {
+            let frozen = try XCTUnwrap(ImageEncoder.copyToClipboard(source, pasteboard: board) { success in
+                XCTAssertTrue(success)
+                copied.fulfill()
+            })
+            source.removeRepresentation(source.representations[0])
+            _ = try XCTUnwrap(history.add(image: source, frozenImage: frozen))
+        }
+        await history.waitUntilIdle()
+        await fulfillment(of: [copied], timeout: 10)
+        let entry = try XCTUnwrap(history.entries.first)
+        XCTAssertEqual(entry.pixelWidth, 160)
+        XCTAssertEqual(entry.pixelHeight, 120)
+        let png = try XCTUnwrap(board.data(forType: .png))
+        XCTAssertEqual(NSBitmapImageRep(data: png)?.pixelsWide, 80)
+    }
+
+    func testRecentMenuThumbnailTracksEditsWhenCallerHoldsAnOlderEntry() async throws {
+        let history = history()
+        history.add(image: ImageProbe.quadrantImage(width: 80, height: 40))
+        await history.waitUntilIdle()
+        let entry = try XCTUnwrap(history.entries.first)
+        let first = try XCTUnwrap(history.loadThumbnail(for: entry))
+        history.updateEntry(id: entry.id, compositedImage: ImageProbe.quadrantImage(width: 40, height: 80),
+                            rawImage: nil, annotations: nil)
+        await history.waitUntilIdle()
+        let edited = try XCTUnwrap(history.loadThumbnail(for: entry))
+        XCTAssertGreaterThan(first.size.width, first.size.height)
+        XCTAssertGreaterThan(edited.size.height, edited.size.width)
+        history.removeEntry(id: entry.id)
+        await history.waitUntilIdle()
+        XCTAssertNil(history.loadThumbnail(for: entry))
+    }
+
     func testRetinaCaptureKeepsLogicalSizeAndSharpBoundedCaches() async throws {
         let history = history()
         let image = ImageProbe.quadrantImage(width: 960, height: 640)

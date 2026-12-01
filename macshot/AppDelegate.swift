@@ -2890,7 +2890,8 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         // Focus is returned to the previous app by dismissOverlays() above.
     }
 
-    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?) {
+    func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?,
+                           annotationData: CaptureAnnotationData?, frozenImage: HistoryImageSnapshot.Image?) {
         captureTimingTrace?.mark("overlayDidConfirm entered image=\(capturedImage != nil)")
         dismissOverlays()
         captureTimingTrace?.mark("overlayDidConfirm after dismissOverlays")
@@ -2899,7 +2900,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 image: image,
                 rawImage: annotationData?.rawImage,
                 annotations: annotationData?.annotations,
-                editState: annotationData?.editState)
+                editState: annotationData?.editState, frozenImage: frozenImage)
             captureTimingTrace?.mark("screenshot added to history")
             // Defer thumbnail to next runloop cycle so overlay teardown completes first
             // and the main thread is free for the next capture trigger

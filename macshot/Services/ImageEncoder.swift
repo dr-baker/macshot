@@ -1,6 +1,7 @@
 import Cocoa
 import UniformTypeIdentifiers
 import ImageIO
+import os
 import WebP
 
 /// Shared image encoding with user-configurable format, quality, and resolution.
@@ -235,11 +236,16 @@ enum ImageEncoder {
             ]
         }
         CGImageDestinationAddImage(dest, cgImage, properties as CFDictionary)
-        return CGImageDestinationFinalize(dest) ? data as Data : nil
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        // ImageIO has finished writing. Retain its private buffer until the
+        // returned Data is released, avoiding a second full-size TIFF allocation.
+        return Data(bytesNoCopy: data.mutableBytes, count: data.length,
+                    deallocator: .custom { [data] _, _ in withExtendedLifetime(data) {} })
     }
 
     // MARK: - Clipboard
 
+    private nonisolated static let clipboardLog = OSLog(subsystem: "com.drbaker.macshot", category: "clipboard-timing")
     private nonisolated static let clipboardGeneration = ClipboardCopyGeneration()
 
     /// No file URL: it points into our sandbox, which Teams/RDP/web apps prefer but can't read (#309, #393).
@@ -248,13 +254,16 @@ enum ImageEncoder {
         UserDefaults.standard.bool(forKey: "clipboardIncludesImageFormat")
     }
 
+    /// Share the frozen full-resolution image with history when a copy also creates an entry.
+    @discardableResult
     @MainActor static func copyToClipboard(_ image: NSImage,
                                           pasteboard: NSPasteboard = .general,
-                                          completion: ((Bool) -> Void)? = nil) {
+                                          requestStart: TimeInterval = ProcessInfo.processInfo.systemUptime,
+                                          completion: ((Bool) -> Void)? = nil) -> HistoryImageSnapshot.Image? {
         let generation = clipboardGeneration.beginCopy()
         let changeCount = pasteboard.changeCount
         let includeFormat = clipboardIncludesImageFormat
-        guard let prepared = try? PreparedImage(image) else { completion?(false); return }
+        guard let prepared = try? PreparedImage(image) else { completion?(false); return nil }
 
         DispatchQueue.global(qos: .userInitiated).async {
             // Repeated copies supersede queued jobs before they allocate encoders.
@@ -267,9 +276,12 @@ enum ImageEncoder {
                 guard !representations.isEmpty, clipboardGeneration.isCurrent(generation),
                       pasteboard.changeCount == changeCount else { completion?(false); return }
                 writeImagePasteboard(pasteboard, representations: representations)
+                os_log("published clipboard formats in %.2f ms", log: clipboardLog, type: .info,
+                       (ProcessInfo.processInfo.systemUptime - requestStart) * 1000)
                 completion?(true)
             }
         }
+        return prepared.image
     }
 
     /// Pasteboard flavors in preference order. PNG and TIFF are always present
@@ -302,12 +314,10 @@ enum ImageEncoder {
         return representations
     }
 
-    /// Limit filter search to vertical and horizontal prediction. UP alone
-    /// compresses projected paper poorly; UP plus SUB keeps that case fast
-    /// while preserving every pixel and the color profile.
-    /// File saves retain their existing compression policy.
+    /// Encode large frozen RGBA snapshots in parallel. Other pixel layouts
+    /// and sizes use ImageIO with the established vertical/horizontal filters.
     nonisolated static func encodeClipboardPNG(_ pixels: CGImage) -> Data? {
-        encodeWithCGImageDestination(cgImage: pixels, type: "public.png", lossyQuality: nil,
+        ClipboardPNG.encode(pixels) ?? encodeWithCGImageDestination(cgImage: pixels, type: "public.png", lossyQuality: nil,
                                      pngFilter: Int(IMAGEIO_PNG_FILTER_UP | IMAGEIO_PNG_FILTER_SUB))
     }
 

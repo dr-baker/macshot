@@ -59,6 +59,41 @@ final class ScreenshotHistoryTests: XCTestCase {
         return [rect, arrow]
     }
 
+    /// Measures the synchronous thumbnail, title, and AppKit work on a Recent Captures menu open.
+    func testRecentMenuBenchmark() throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["MACSHOT_HISTORY_BENCHMARK"] == "1")
+        let pixels = ImageProbe.quadrantImage(width: 80, height: 60)
+        let bitmap = try XCTUnwrap(pixels.tiffRepresentation.flatMap(NSBitmapImageRep.init(data:)))
+        let png = try XCTUnwrap(bitmap.representation(using: .png, properties: [:]))
+        let records = try (0..<100).map { offset in
+            let record = HistoryRecord(id: UUID().uuidString, fileExtension: "png",
+                timestamp: Date(timeIntervalSince1970: Double(1_700_000_000 + offset)),
+                pixelWidth: 1920, pixelHeight: 1080, hasAnnotations: false, lastEditedAt: nil)
+            try png.write(to: record.url(in: directory))
+            try png.write(to: record.url(in: directory, suffix: "_thumb.png"))
+            return record
+        }
+        try JSONEncoder().encode(records).write(to: directory.appendingPathComponent("index.json"))
+        withDefaults(["historyUnlimited": true]) {
+            let history = makeHistory()
+            let menu = NSMenu()
+            var timings = [Double]()
+            for _ in 0..<6 {
+                let start = ProcessInfo.processInfo.systemUptime
+                menu.removeAllItems()
+                for entry in history.entries {
+                    let item = NSMenuItem(title: "\(entry.pixelWidth) × \(entry.pixelHeight)  ·  \(entry.timeAgoString)",
+                                          action: nil, keyEquivalent: "")
+                    item.image = history.loadThumbnail(for: entry)
+                    menu.addItem(item)
+                }
+                timings.append(1000 * (ProcessInfo.processInfo.systemUptime - start))
+                XCTAssertEqual(menu.items.compactMap(\.image).count, records.count)
+            }
+            print("MACSHOT_HISTORY_MENU_MS cold=\(timings[0]) warm=\(timings.dropFirst().sorted()[2])")
+        }
+    }
+
     // MARK: - Round trip
 
     func testACaptureComesBackAfterARestart() throws {

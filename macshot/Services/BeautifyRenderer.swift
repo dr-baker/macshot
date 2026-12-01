@@ -892,8 +892,29 @@ class BeautifyRenderer {
 
     // MARK: - Window mode (macOS title bar chrome)
 
-    private static func renderWindow(image: NSImage, config: BeautifyConfig) -> NSImage {
-        let style = config.style
+    /// Quartz can restrict a gradient and Gaussian shadows to small rectangular
+    /// clips. An even-odd path spanning the canvas still shades its bounding box.
+    /// The opaque window body covers the center, including behind translucent captures.
+    private static func visibleBackdrop(in canvas: CGRect, behind interior: CGRect, context: CGContext) -> [CGRect] {
+        let transform = context.ctm
+        guard transform.b == 0, transform.c == 0, !interior.isEmpty else { return [canvas] }
+        let target = context.convertToDeviceSpace(interior)
+        guard target.width >= 2, target.height >= 2, target.width * target.height >= 262_144 else { return [canvas] }
+        // Round inward to device pixels so neighboring clips meet without
+        // gaps or double-blending, even with fractional padding and scale.
+        let left = ceil(target.minX), bottom = ceil(target.minY)
+        let hidden = context.convertToUserSpace(CGRect(x: left, y: bottom,
+            width: floor(target.maxX) - left, height: floor(target.maxY) - bottom)).intersection(canvas)
+        guard !hidden.isEmpty, !hidden.isNull else { return [canvas] }
+        return [
+            CGRect(x: canvas.minX, y: canvas.minY, width: canvas.width, height: hidden.minY - canvas.minY),
+            CGRect(x: canvas.minX, y: hidden.maxY, width: canvas.width, height: canvas.maxY - hidden.maxY),
+            CGRect(x: canvas.minX, y: hidden.minY, width: hidden.minX - canvas.minX, height: hidden.height),
+            CGRect(x: hidden.maxX, y: hidden.minY, width: canvas.maxX - hidden.maxX, height: hidden.height),
+        ].filter { !$0.isEmpty }
+    }
+
+    static func renderWindow(image: NSImage, config: BeautifyConfig, skipHiddenBackdrop: Bool = true) -> NSImage {
         let imgSize = image.size
         let padding = config.padding
         let windowCornerRadius = config.cornerRadius
@@ -917,29 +938,23 @@ class BeautifyRenderer {
                 return true
             }
 
-            // Gradient background — fill entire canvas, no outer rounding.
-            // With the background off, the padding stays clear and the shadow remains.
             let bgRect = NSRect(x: 0, y: 0, width: totalWidth, height: totalHeight)
-            context.saveGState()
-            paintCanvasBackground(in: bgRect, config: config, context: context, prerenderedMesh: prerenderedMesh)
-            context.restoreGState()
-
-            // Window frame position
-            let windowX = padding
-            let windowY = padding
-
-            // Drop shadow
-            if shadowRadius > 0 {
-                let windowRect = NSRect(x: windowX, y: windowY, width: windowWidth, height: windowHeight)
-                let shadowPath = NSBezierPath(roundedRect: windowRect, xRadius: windowCornerRadius, yRadius: windowCornerRadius)
-                drawShadowedPath(shadowPath, radius: shadowRadius)
+            let windowX = padding, windowY = padding
+            let windowRect = NSRect(x: padding, y: padding, width: windowWidth, height: windowHeight)
+            let windowPath = NSBezierPath(roundedRect: windowRect, xRadius: windowCornerRadius, yRadius: windowCornerRadius)
+            let interior = windowRect.insetBy(dx: windowCornerRadius + 1, dy: windowCornerRadius + 1)
+            let strips = skipHiddenBackdrop ? visibleBackdrop(in: bgRect, behind: interior, context: context) : [bgRect]
+            for strip in strips {
+                context.saveGState()
+                context.clip(to: strip)
+                paintCanvasBackground(in: bgRect, config: config, context: context, prerenderedMesh: prerenderedMesh)
+                if shadowRadius > 0 { drawShadowedPath(windowPath, radius: shadowRadius) }
+                context.restoreGState()
             }
 
             // Draw window background clipped
-            let windowRect = NSRect(x: windowX, y: windowY, width: windowWidth, height: windowHeight)
             context.saveGState()
-            let clipPath = NSBezierPath(roundedRect: windowRect, xRadius: windowCornerRadius, yRadius: windowCornerRadius)
-            clipPath.addClip()
+            windowPath.addClip()
 
             NSColor(white: 0.97, alpha: 1.0).setFill()
             NSBezierPath(rect: windowRect).fill()
