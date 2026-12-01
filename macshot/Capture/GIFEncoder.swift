@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 import CoreVideo
 import CoreMedia
 import Darwin
+import os
 
 /// Writes an animation incrementally with a bounded queue of independent ImageIO jobs.
 /// Unchanged pixels extend the pending frame's hold instead of being quantized
@@ -32,6 +33,7 @@ final class GIFEncoder: @unchecked Sendable {
     nonisolated(unsafe) private var ownsFile = false
     nonisolated(unsafe) private var complete = false
     private let encodingQueue = DispatchQueue(label: "macshot.gif.frames", qos: .userInitiated, attributes: .concurrent)
+    private let jobsCancelled = OSAllocatedUnfairLock(initialState: false)
     nonisolated(unsafe) private var pending: [(start: Int64, pixelCount: Int, job: GIFEncodingJob)] = []
     nonisolated(unsafe) private var previousPixels: GIFPixels?
     nonisolated(unsafe) private var lastTick: Int64 = -1
@@ -52,10 +54,7 @@ final class GIFEncoder: @unchecked Sendable {
         file = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     }
 
-    deinit {
-        try? file?.close()
-        if ownsFile && !complete { try? FileManager.default.removeItem(at: url) }
-    }
+    deinit { abortLocked() }
 
     /// Presentation time is relative to the exported timeline. The first frame
     /// must start at zero; subsequent frames must advance on GIF's 100 Hz clock.
@@ -91,8 +90,9 @@ final class GIFEncoder: @unchecked Sendable {
                 header.append(contentsOf: [3, 1, 0, 0, 0]) // Infinite loop.
                 try writeData(file, header)
             }
-            let job = GIFEncodingJob(queue: encodingQueue) {
-                try GIFFramePacket.encode(changed.pixels, x: changed.x, y: changed.y)
+            let job = GIFEncodingJob(queue: encodingQueue) { [jobsCancelled] in
+                guard !jobsCancelled.withLock({ $0 }) else { throw CancellationError() }
+                return try GIFFramePacket.encode(changed.pixels, x: changed.x, y: changed.y)
             }
             pending.append((tick, pixelCount, job))
             lastTick = tick
@@ -162,7 +162,13 @@ final class GIFEncoder: @unchecked Sendable {
         guard ownsFile && !complete else { return }
         try? file?.close()
         file = nil
-        pending.removeAll()
+        if !pending.isEmpty {
+            // ImageIO cannot interrupt a frame already in progress. Skip queued
+            // frames and join active ones before the exporter releases its slot.
+            jobsCancelled.withLock { $0 = true }
+            encodingQueue.sync(flags: .barrier) {}
+            pending.removeAll()
+        }
         previousPixels = nil
         try? FileManager.default.removeItem(at: url)
         ownsFile = false
