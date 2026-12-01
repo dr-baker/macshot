@@ -19,6 +19,10 @@ struct CaptureEditState: Codable, Equatable {
     var customBeautifyBackgroundPNG: Data?
     var beautifyWallpaperID: String?
     var stitchDocument: SavedStitchDocument?
+    /// Off leaves the padding clear and keeps beautify's existing shadow.
+    var beautifyBackgroundEnabled: Bool = true
+    /// Real-world scale for the measure tool, set from a line of known length.
+    var measureCalibration: MeasureCalibration?
 
     var effectsPreset: ImageEffectPreset {
         ImageEffectPreset(rawValue: effectsPresetRaw) ?? .none
@@ -36,7 +40,7 @@ struct CaptureEditState: Codable, Equatable {
 
     var hasEffects: Bool { !effectsConfig.isIdentity }
     var hasPostProcessing: Bool { hasEffects || beautifyEnabled }
-    var hasEditableContent: Bool { hasPostProcessing || stitchDocument != nil }
+    var hasEditableContent: Bool { hasPostProcessing || stitchDocument != nil || measureCalibration != nil }
 
     var beautifyMode: BeautifyMode {
         BeautifyMode(rawValue: beautifyModeRaw) ?? .window
@@ -56,7 +60,8 @@ struct CaptureEditState: Codable, Equatable {
             bgRadius: 0,
             isWindowSnap: beautifyIsWindowSnap,
             customBackgroundImage: customBeautifyBackground,
-            backgroundBlur: CGFloat(SavedCaptureValidation.bounded(beautifyBackgroundBlur, 0...50, fallback: 0))
+            backgroundBlur: CGFloat(SavedCaptureValidation.bounded(beautifyBackgroundBlur, 0...50, fallback: 0)),
+            backgroundEnabled: beautifyBackgroundEnabled
         )
         if config.customBackgroundImage != nil {
             config.prepareBackgroundCache()
@@ -93,6 +98,8 @@ extension CaptureEditState {
         // A malformed present Stitch payload must make history use its saved
         // composite, rather than silently reopening incomplete editable data.
         stitchDocument = try c.decodeIfPresent(SavedStitchDocument.self, forKey: .stitchDocument)
+        beautifyBackgroundEnabled = c.decode(.beautifyBackgroundEnabled, or: true)
+        measureCalibration = c.decodeOptional(.measureCalibration)
         normalizeValues()
     }
 
@@ -131,7 +138,9 @@ extension OverlayView {
             beautifyIsWindowSnap: selectionIsWindowSnap,
             customBeautifyBackgroundPNG: customBackgroundData,
             beautifyWallpaperID: beautifyStyleIndex == -1 ? beautifyWallpaperID : nil,
-            stitchDocument: (self as? ImageEditingView)?.savedStitchDocument
+            stitchDocument: (self as? ImageEditingView)?.savedStitchDocument,
+            beautifyBackgroundEnabled: beautifyBackgroundEnabled,
+            measureCalibration: measureCalibration
         )
     }
 
@@ -156,6 +165,12 @@ extension OverlayView {
         replaceCustomBeautifyBackground(state.customBeautifyBackground,
             originalPNG: state.customBeautifyBackgroundPNG)
         beautifyWallpaperID = state.beautifyWallpaperID
+
+        beautifyBackgroundEnabled = state.beautifyBackgroundEnabled
+        // Restores the scale without touching the annotations: each measure
+        // line carries the scale it was drawn with.
+        measureCalibration = state.measureCalibration
+        adoptMeasureCalibrationFromAnnotationsIfNeeded()
         if customBeautifyBackground != nil {
             prepareBeautifyBackgroundCache()
         } else {

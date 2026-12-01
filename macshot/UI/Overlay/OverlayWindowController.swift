@@ -64,7 +64,7 @@ private final class ScreenshotOverlayRootView: NSView {
 protocol OverlayWindowControllerDelegate: AnyObject {
     func overlayDidCancel(_ controller: OverlayWindowController)
     func overlayDidConfirm(_ controller: OverlayWindowController, capturedImage: NSImage?, annotationData: CaptureAnnotationData?)
-    func overlayDidRequestPin(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?)
+    func overlayDidRequestPin(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?, source: PinSource?)
     func overlayDidRequestOCR(_ controller: OverlayWindowController, result: OCRScanResult, image: NSImage?)
     func overlayDidRequestUpload(_ controller: OverlayWindowController, image: NSImage, annotationData: CaptureAnnotationData?)
     func overlayDidRequestStartRecording(
@@ -88,6 +88,9 @@ protocol OverlayWindowControllerDelegate: AnyObject {
 
 extension OverlayWindowControllerDelegate {
     func overlayDidRequestRestoreLastSelection(_ controller: OverlayWindowController) {}
+    func overlayDidRequestCopyScrollCapture(_ controller: OverlayWindowController) {
+        overlayDidRequestStopScrollCapture(controller)
+    }
 }
 
 /// Manages one fullscreen overlay per screen.
@@ -143,6 +146,16 @@ class OverlayWindowController {
     private var inStitchMode: Bool { overlayView?.currentTool == .stitch }
     private var shareDelegate: SharePickerDelegate?
     private var shareDismissTime: Date = .distantPast
+    /// Bumped by dismiss() and tearDown(). A pooled controller serves many
+    /// capture sessions, so async work (OCR) only acts if the session that
+    /// started it is still live.
+    private var sessionGeneration = 0
+    /// Text + QR recognition for the OCR action. Calls back on any queue.
+    var recognizeTextAndQRCodes: (CGImage, @escaping (OCRScanResult) -> Void) -> Void = { cgImage, completion in
+        DispatchQueue.global(qos: .userInitiated).async {
+            VisionOCR.performTextAndQRCodeRecognition(cgImage: cgImage, completionHandler: completion)
+        }
+    }
     var windowNumber: CGWindowID {
         overlayWindow.map { CGWindowID($0.windowNumber) } ?? CGWindowID.max
     }
@@ -619,6 +632,7 @@ class OverlayWindowController {
     /// what makes the next capture instant, since WindowServer's per-window
     /// composition cache survives `orderOut`).
     func dismiss() {
+        sessionGeneration &+= 1
         selectionOnlyGeneration = UUID()
         pendingRawSelection = nil
         selectionOnlyHandler = nil
@@ -646,6 +660,7 @@ class OverlayWindowController {
     /// (display added/removed), or app shutdown. After this the controller is
     /// dead and a new one must be constructed.
     func tearDown() {
+        sessionGeneration &+= 1
         selectionOnlyGeneration = UUID()
         pendingRawSelection = nil
         selectionOnlyHandler = nil
@@ -686,8 +701,7 @@ class OverlayWindowController {
     private func playCopySound() {
         let soundEnabled = UserDefaults.standard.object(forKey: "playCopySound") as? Bool ?? true
         guard soundEnabled else { return }
-        AppDelegate.captureSound?.stop()
-        AppDelegate.captureSound?.play()
+        CaptureSound.shared.play()
     }
 
     private func captureRegion() -> NSImage? {
@@ -757,6 +771,20 @@ class OverlayWindowController {
         return result
     }
 
+    /// Where a pin of the current selection came from. Read before dismiss()
+    /// resets the selection. A cross-screen capture is stitched from the
+    /// unsnapped rect, at most half a point from this one.
+    private func pinSource(
+        view: ImageEditingView, capturedSize: NSSize, presentation: ScreenshotPresentation
+    ) -> PinSource? {
+        guard view.stitchDocument == nil else { return nil }
+        let rect = view.pixelSnappedSelectionRect.offsetBy(dx: screen.frame.minX, dy: screen.frame.minY)
+        let contentOrigin = presentation.beautify.map {
+            BeautifyRenderer.contentRect(forImageSize: capturedSize, config: $0).origin
+        }
+        return PinSource(rect: rect, contentOrigin: contentOrigin)
+    }
+
     /// Freeze settings and the composited input before any output action tears down the view.
     private func capturePresentationInput() -> (image: NSImage, presentation: ScreenshotPresentation)? {
         guard let view = overlayView, let composited = captureRegion() else { return nil }
@@ -770,8 +798,10 @@ class OverlayWindowController {
         return (image, presentation)
     }
 
-    private func capturePresentedImage() -> NSImage? {
-        guard let snapshot = capturePresentationInput(),
+    private func capturePresentedImage(
+        from input: (image: NSImage, presentation: ScreenshotPresentation)? = nil
+    ) -> NSImage? {
+        guard let snapshot = input ?? capturePresentationInput(),
               let view = overlayView,
               let image = view.presentationCache.render(snapshot.presentation, image: snapshot.image,
                   document: view.stitchDocument) else {
@@ -833,11 +863,14 @@ extension OverlayWindowController: OverlayViewDelegate {
     }
 
     func overlayViewDidRequestPin() {
-        guard let image = capturePresentedImage() else { return }
+        guard let view = overlayView,
+              let input = capturePresentationInput(),
+              let image = capturePresentedImage(from: input) else { return }
         let annotationData = currentAnnotationDataForHistory()
+        let source = pinSource(view: view, capturedSize: input.image.size, presentation: input.presentation)
         playCopySound()
         dismiss()
-        overlayDelegate?.overlayDidRequestPin(self, image: image, annotationData: annotationData)
+        overlayDelegate?.overlayDidRequestPin(self, image: image, annotationData: annotationData, source: source)
     }
 
     func overlayViewDidRequestOCR() {
@@ -845,16 +878,17 @@ extension OverlayWindowController: OverlayViewDelegate {
         guard let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
             return
         }
+        overlayView?.isRecognizingText = true
+        let generation = sessionGeneration
 
-        DispatchQueue.global(qos: .userInitiated).async {
-            VisionOCR.performTextAndQRCodeRecognition(cgImage: cgImage) { [weak self] result in
-                guard let self = self else { return }
-                let capturedImage = image  // capture before dismiss
-                DispatchQueue.main.async {
-                    self.playCopySound()
-                    self.dismiss()
-                    self.overlayDelegate?.overlayDidRequestOCR(self, result: result, image: capturedImage)
-                }
+        recognizeTextAndQRCodes(cgImage) { [weak self] result in
+            DispatchQueue.main.async {
+                // Cancelled with Escape, or this pooled overlay already serves a
+                // newer capture: the result must not dismiss it or open a window.
+                guard let self = self, self.sessionGeneration == generation else { return }
+                self.playCopySound()
+                self.dismiss()
+                self.overlayDelegate?.overlayDidRequestOCR(self, result: result, image: image)
             }
         }
     }
@@ -963,6 +997,10 @@ extension OverlayWindowController: OverlayViewDelegate {
 
     func overlayViewDidRequestStopScrollCapture() {
         overlayDelegate?.overlayDidRequestStopScrollCapture(self)
+    }
+
+    func overlayViewDidRequestCopyScrollCapture() {
+        overlayDelegate?.overlayDidRequestCopyScrollCapture(self)
     }
 
     func overlayViewDidRequestCancelScrollCapture() {

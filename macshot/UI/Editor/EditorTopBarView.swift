@@ -1,16 +1,19 @@
 import Cocoa
 
 /// Real NSView top bar for the editor window. Pinned to top of container.
-/// Contains: pixel dimensions, crop/flip/add-capture buttons, zoom dropdown.
+/// Contains: pixel dimensions, crop/flip/add-capture and project buttons, drag-out handle, zoom dropdown.
 class EditorTopBarView: ScreenshotPanelView {
 
     weak var overlayView: OverlayView?
+    /// Drags the current image into other apps; the editor controller supplies the image.
+    let dragHandle = EditorDragHandleView()
     private var sizeLabel: NSTextField!
     private var zoomButton: NSButton!
     private var doneButton: NSButton?
     private let separatorView = NSView()
     private var commandButtons: [NSButton] = []
     var onDone: (() -> Void)?
+    var onSaveProject: (() -> Void)?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -25,7 +28,9 @@ class EditorTopBarView: ScreenshotPanelView {
         let flipHBtn = makeButton("arrow.left.and.right.righttriangle.left.righttriangle.right", tooltip: L("Flip Horizontal"), action: #selector(flipHClicked))
         let flipVBtn = makeButton("arrow.up.and.down.righttriangle.up.righttriangle.down", tooltip: L("Flip Vertical"), action: #selector(flipVClicked))
         let addCaptureBtn = makeButton("rectangle.badge.plus", tooltip: L("Add Capture"), action: #selector(addCaptureClicked))
-        commandButtons = [cropBtn, flipHBtn, flipVBtn, addCaptureBtn]
+        let saveProjectBtn = makeButton("square.and.arrow.down.on.square",
+            tooltip: L("Save as Editable Project (⇧⌘S)"), action: #selector(saveProjectClicked))
+        commandButtons = [cropBtn, flipHBtn, flipVBtn, addCaptureBtn, saveProjectBtn]
 
         // Zoom dropdown button
         zoomButton = NSButton()
@@ -43,7 +48,7 @@ class EditorTopBarView: ScreenshotPanelView {
         addSubview(separatorView)
 
         // Layout with constraints
-        for v: NSView in [sizeLabel, cropBtn, flipHBtn, flipVBtn, addCaptureBtn, zoomButton] {
+        for v: NSView in [sizeLabel, cropBtn, flipHBtn, flipVBtn, addCaptureBtn, saveProjectBtn, dragHandle, zoomButton] {
             v.translatesAutoresizingMaskIntoConstraints = false
             addSubview(v)
         }
@@ -74,8 +79,18 @@ class EditorTopBarView: ScreenshotPanelView {
             addCaptureBtn.widthAnchor.constraint(equalToConstant: 24),
             addCaptureBtn.heightAnchor.constraint(equalToConstant: 22),
 
+            saveProjectBtn.leadingAnchor.constraint(equalTo: addCaptureBtn.trailingAnchor, constant: 12),
+            saveProjectBtn.centerYAnchor.constraint(equalTo: centerYAnchor),
+            saveProjectBtn.widthAnchor.constraint(equalToConstant: 24),
+            saveProjectBtn.heightAnchor.constraint(equalToConstant: 22),
+
             zoomButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
             zoomButton.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            dragHandle.trailingAnchor.constraint(equalTo: zoomButton.leadingAnchor, constant: -10),
+            dragHandle.centerYAnchor.constraint(equalTo: centerYAnchor),
+            dragHandle.widthAnchor.constraint(equalToConstant: 40),
+            dragHandle.heightAnchor.constraint(equalToConstant: 22),
 
             separatorView.leadingAnchor.constraint(equalTo: leadingAnchor),
             separatorView.trailingAnchor.constraint(equalTo: trailingAnchor),
@@ -95,6 +110,7 @@ class EditorTopBarView: ScreenshotPanelView {
             button.contentTintColor = panelForegroundColor.withAlphaComponent(0.85)
         }
         doneButton?.contentTintColor = ToolbarLayout.accentColor
+        dragHandle.needsDisplay = true
         separatorView.layer?.backgroundColor = panelForegroundColor.withAlphaComponent(0.16).cgColor
     }
 
@@ -219,7 +235,7 @@ class EditorTopBarView: ScreenshotPanelView {
         btn.translatesAutoresizingMaskIntoConstraints = false
         addSubview(btn)
         NSLayoutConstraint.activate([
-            btn.trailingAnchor.constraint(equalTo: zoomButton.leadingAnchor, constant: -12),
+            btn.trailingAnchor.constraint(equalTo: dragHandle.leadingAnchor, constant: -12),
             btn.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
         doneButton = btn
@@ -246,6 +262,11 @@ class EditorTopBarView: ScreenshotPanelView {
 
     @objc private func flipHClicked() { overlayView?.flipImageHorizontally() }
     @objc private func flipVClicked() { overlayView?.flipImageVertically() }
+    @objc private func saveProjectClicked() {
+        overlayView?.commitTextFieldIfNeeded()
+        onSaveProject?()
+    }
+
     @objc private func addCaptureClicked() { overlayView?.overlayDelegate?.overlayViewDidRequestAddCapture() }
 
     override func resetCursorRects() {

@@ -15,6 +15,10 @@
 
 Macshot Pro builds on the excellent [Macshot](https://github.com/sw33tLie/macshot) by [sw33tLie](https://github.com/sw33tLie) and its [contributors](https://github.com/sw33tLie/macshot/graphs/contributors). I maintain this fork for the way I use screenshots: modern macOS controls, less setup friction, and new tools as I need them.
 
+<p align="center">
+  <img src="assets/preview-studio.png" alt="Studio video editor with controls for the background, pointer, zoom, keystrokes, camera, and captions" width="700"/>
+</p>
+
 ## What's different
 
 - **Guided permissions.** [PermissionFlow](https://github.com/jaywcjlove/PermissionFlow) walks you through Accessibility setup, including a draggable app card.
@@ -25,7 +29,7 @@ The baseline is **macOS 13 or later**. Native Liquid Glass requires **macOS 26**
 
 ## Still Macshot
 
-The original capture and annotation workflow is here, along with screen recording and video editing, scroll capture, OCR, redaction, beautify, and editable history. Built with Swift, AppKit, and SwiftUI. Free and open source.
+The original capture and annotation workflow is here, along with screen recording and the Studio video editor, editable `.macshot` projects, scroll capture, OCR, redaction, beautify, and editable history. Built with Swift, AppKit, and SwiftUI. Free and open source.
 
 ## Try it
 

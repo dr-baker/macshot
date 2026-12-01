@@ -280,12 +280,16 @@ for variant, name, bundle_id, feed_name, dmg_name in variants:
     def nested(pattern):
         return sorted((path for path in contents.rglob(pattern) if not path.is_symlink()), key=lambda path: (-len(path.parts), str(path)))
     xpcs, helpers, dylibs, frameworks = [nested(pattern) for pattern in ("*.xpc", "*.app", "*.dylib", "*.framework")]
+    ocr_service = contents / "XPCServices/macshotOCR.xpc"
+    ocr_info = plistlib.loads((ocr_service / "Contents/Info.plist").read_bytes())
+    require(ocr_info.get("CFBundleIdentifier") == f"{bundle_id}.ocr", f"Unexpected OCR service bundle identifier: {ocr_service}")
+    universal_executable(ocr_service / "Contents/MacOS" / ocr_info["CFBundleExecutable"])
     sparkle = contents / "Frameworks/Sparkle.framework"
     autoupdate = sparkle / "Versions/B/Autoupdate"
     require(sparkle.is_dir() and autoupdate.is_file(), f"Missing Sparkle framework or Autoupdate: {app}")
     require({"Installer.xpc", "Downloader.xpc"}.issubset({path.name for path in xpcs}), f"Missing Sparkle XPC services: {app}")
     require("Updater.app" in {path.name for path in helpers}, f"Missing Sparkle updater helper: {app}")
-    # Sparkle services and helpers receive no app sandbox entitlements.
+    # OCR and Sparkle services and helpers receive no app sandbox entitlements.
     targets = [*xpcs, *helpers, autoupdate, *dylibs, *frameworks]
     for path in targets:
         sign(path)
@@ -295,7 +299,7 @@ for variant, name, bundle_id, feed_name, dmg_name in variants:
         verify_identity(path)
     require(signed_entitlements(app) == entitlements, f"Signed app entitlements differ from the release entitlements: {app}")
     for path in xpcs:
-        require("com.apple.security.app-sandbox" not in signed_entitlements(path), f"Sparkle XPC has sandbox entitlements: {path}")
+        require("com.apple.security.app-sandbox" not in signed_entitlements(path), f"XPC service has sandbox entitlements: {path}")
 
     disk_root = stage / f"dmg-{variant}"
     disk_root.mkdir()

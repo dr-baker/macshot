@@ -73,6 +73,18 @@ enum PopoverHelper {
     private static var toggleState = PopoverToggleState()
     private static var activePopover: NSPopover?
     private static var anchorView: NSView?
+    /// Created on the first popover so an open popover can follow a later HUD appearance change.
+    private static let hudColorObserver: NSObjectProtocol = {
+        NotificationCenter.default.addObserver(
+            forName: .toolbarColorsDidChange,
+            object: nil,
+            queue: .main
+        ) { _ in
+            MainActor.assumeIsolated {
+                refreshAppearanceIfNeeded()
+            }
+        }
+    }()
     private static var localMouseDownMonitor: Any?
     private static var globalMouseDownMonitor: Any?
     private static var activeSubmenu: ScreenshotSubmenuPresenter?
@@ -81,6 +93,7 @@ enum PopoverHelper {
 
     /// Show a popover with the given content view, anchored relative to a rect in the given parent view.
     static func show(_ contentView: NSView, size: NSSize, relativeTo rect: NSRect, of view: NSView, preferredEdge: NSRectEdge = .minY) {
+        _ = hudColorObserver
         dismiss()
         if showInline(contentView, size: size, relativeTo: rect, of: view, preferredEdge: preferredEdge) { return }
 
@@ -117,6 +130,7 @@ enum PopoverHelper {
     /// Show a popover anchored to a specific point in a view (for overlay mode where buttons aren't real views).
 
     static func showAtPoint(_ contentView: NSView, size: NSSize, at point: NSPoint, in parentView: NSView, preferredEdge: NSRectEdge = .minY) {
+        _ = hudColorObserver
         dismiss()
         let rect = NSRect(x: point.x - 1, y: point.y - 1, width: 2, height: 2)
         if showInline(contentView, size: size, relativeTo: rect, of: parentView, preferredEdge: preferredEdge) { return }
@@ -230,6 +244,23 @@ enum PopoverHelper {
         contentView.setFrameSize(size)
         wrapper.setFrameSize(size)
         popover.contentSize = size
+    }
+
+    /// Repaint an open popover after the HUD appearance changes.
+    static func refreshAppearanceIfNeeded() {
+        guard let popover = activePopover, popover.isShown,
+              let content = popover.contentViewController?.view else { return }
+        let appearance = ToolbarLayout.appearance
+        popover.appearance = appearance
+        content.appearance = appearance
+        markNeedsDisplay(content)
+    }
+
+    private static func markNeedsDisplay(_ view: NSView) {
+        view.needsDisplay = true
+        for subview in view.subviews {
+            markNeedsDisplay(subview)
+        }
     }
 
     static var isMouseInsidePopover: Bool {

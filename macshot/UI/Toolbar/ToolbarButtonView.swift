@@ -313,11 +313,28 @@ class ToolbarButtonView: NSView {
         addCursorRect(bounds, cursor: .arrow)
     }
 
-    // MARK: - Custom checkerboard icon
+    // MARK: - Custom icons
+
+    /// Bold "T" like WeChat's text tool. SF Symbol "textformat" is locale-sensitive
+    /// and renders as a CJK glyph on Chinese/Japanese systems.
+    private static func textIcon(color: NSColor) -> NSImage {
+        let size: CGFloat = 16
+        return NSImage(size: NSSize(width: size, height: size), flipped: false) { rect in
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.systemFont(ofSize: 17, weight: .bold),
+                .foregroundColor: color,
+            ]
+            let text = NSAttributedString(string: "T", attributes: attrs)
+            let textSize = text.size()
+            text.draw(at: NSPoint(x: rect.midX - textSize.width / 2, y: rect.midY - textSize.height / 2))
+            return true
+        }
+    }
 
     /// Cache the native glyph at its original size, without an outline or shadow.
     private static func icon(name: String, color: NSColor) -> NSImage? {
         if name == "_custom.checkerboard" { return checkerboardIcon(color: color) }
+        if name == "_custom.text" { return textIcon(color: color) }
         let configuration = NSImage.SymbolConfiguration(pointSize: 14, weight: .medium)
         guard let symbol = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
             .withSymbolConfiguration(configuration) else { return nil }

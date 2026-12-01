@@ -210,6 +210,9 @@ class Annotation {
     /// don't update the remembered default stamp size when resized.
     var isCaptureStamp: Bool = false
     var measureInPoints: Bool = false { didSet { renderRevision &+= 1 } }  // true = show pt, false = show px
+    /// Image-wide real-world scale; when set, the label shows mm/cm/m/in/ft
+    /// instead of px/pt. Mirrored from the canvas so the annotation draws alone.
+    var measureCalibration: MeasureCalibration? { didSet { renderRevision &+= 1 } }
     var censorMode: CensorMode = .pixelate { didSet { renderRevision &+= 1 } }
     var textBgColor: NSColor? { didSet { renderRevision &+= 1 } }  // background pill color (nil = no background)
     var textOutlineColor: NSColor? { didSet { renderRevision &+= 1 } }  // text outline/stroke color (nil = no outline)
@@ -277,6 +280,7 @@ class Annotation {
         c.stampImage = stampImage
         c.isCaptureStamp = isCaptureStamp
         c.measureInPoints = measureInPoints
+        c.measureCalibration = measureCalibration
         c.censorMode = censorMode
         c.textBgColor = textBgColor
         c.textOutlineColor = textOutlineColor
@@ -325,6 +329,7 @@ class Annotation {
         anchorPoints = src.anchorPoints
         textDrawRect = src.textDrawRect
         rotation = src.rotation
+        censorMode = src.censorMode
         loupeSourceRect = src.loupeSourceRect
         // Undo restores the pixels captured with this geometry. Re-baking here
         // can sample another document size or an older source image.
@@ -334,8 +339,12 @@ class Annotation {
         stitchAttachment = src.stitchAttachment
         outlineGlowImage = nil
         outlineGlowRect = .zero
+        if bakedBlurNSImage == nil {
+            if tool == .loupe { bakeLoupe() }
+            if tool == .pixelate || tool == .blur { bakePixelate() }
+        }
         measureInPoints = src.measureInPoints
-        censorMode = src.censorMode
+        measureCalibration = src.measureCalibration
         dimOpacity = src.dimOpacity
     }
 
@@ -1905,18 +1914,29 @@ class Annotation {
         capPath.stroke()
 
         // Dimension label
-        let unit = measureInPoints ? "pt" : "px"
-        let s = measureInPoints ? 1.0 : scale
-        let dispDistance = Int(distance * s)
-        let dispWidth = Int(abs(dx) * s)
-        let dispHeight = Int(abs(dy) * s)
         let labelText: String
-        if dispWidth < 3 {
-            labelText = "\(dispHeight)\(unit)"
-        } else if dispHeight < 3 {
-            labelText = "\(dispWidth)\(unit)"
+        if let calibration = measureCalibration, calibration.isValid {
+            // Same "nearly axis-aligned" rule as the pixel label.
+            if abs(dx) * scale < 3 {
+                labelText = calibration.format(points: abs(dy))
+            } else if abs(dy) * scale < 3 {
+                labelText = calibration.format(points: abs(dx))
+            } else {
+                labelText = "\(calibration.format(points: distance)) (\(calibration.format(points: abs(dx))) × \(calibration.format(points: abs(dy))))"
+            }
         } else {
-            labelText = "\(dispDistance)\(unit) (\(dispWidth) × \(dispHeight))"
+            let unit = measureInPoints ? "pt" : "px"
+            let s = measureInPoints ? 1.0 : scale
+            let dispDistance = Int(distance * s)
+            let dispWidth = Int(abs(dx) * s)
+            let dispHeight = Int(abs(dy) * s)
+            if dispWidth < 3 {
+                labelText = "\(dispHeight)\(unit)"
+            } else if dispHeight < 3 {
+                labelText = "\(dispWidth)\(unit)"
+            } else {
+                labelText = "\(dispDistance)\(unit) (\(dispWidth) × \(dispHeight))"
+            }
         }
 
         let fontSize: CGFloat = 11

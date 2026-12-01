@@ -208,6 +208,9 @@ jobs:
               for key, value in expected.items():
                   if plist.get(key) != value:
                       raise SystemExit(f"{product_name}: expected {key}={value}, got {plist.get(key)!r}")
+              ocr_plist = plistlib.loads((plist_path.parent / "XPCServices/macshotOCR.xpc/Contents/Info.plist").read_bytes())
+              if ocr_plist.get("CFBundleIdentifier") != f"{bundle_id}.ocr":
+                  raise SystemExit(f"{product_name}: unexpected OCR service bundle identifier")
               plist["SUPublicEDKey"] = public_key
               plist["SUFeedURL"] = feed_url
               plist["SUEnableAutomaticChecks"] = True

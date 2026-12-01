@@ -154,6 +154,7 @@ jobs:
             -destination 'platform=macOS' \
             -derivedDataPath DevBuild \
             CODE_SIGNING_ALLOWED=NO \
+            MACSHOT_BUNDLE_IDENTIFIER='com.drbaker.macshot.dev' \
             | { grep -E "error:|\*\* BUILD" || true; }
           build_status=${PIPESTATUS[0]}
           [ "$build_status" -eq 0 ] || exit "$build_status"
@@ -186,5 +187,8 @@ jobs:
                       raise SystemExit(f"{app}: expected {key}={value}, got {plist.get(key)!r}")
               if "SUPublicEDKey" in plist:
                   raise SystemExit(f"{app}: source products must not contain a Sparkle signing key")
+              ocr_plist = plistlib.loads((app / "Contents/XPCServices/macshotOCR.xpc/Contents/Info.plist").read_bytes())
+              if ocr_plist.get("CFBundleIdentifier") != f"{bundle_id}.ocr":
+                  raise SystemExit(f"{app}: unexpected OCR service bundle identifier")
               print(f"Verified {product_name}: {bundle_id}, macOS {minimum_system}+")
           PYEOF

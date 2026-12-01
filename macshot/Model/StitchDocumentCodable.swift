@@ -282,6 +282,24 @@ struct SavedStitchDocument: Codable, Equatable {
         return document.canRender ? document : nil
     }
 
+    /// Rebuild the editable canvas using the current seam renderer. The raw
+    /// composite may have been drawn by an older renderer, but its dimensions
+    /// must still agree with the saved pieces and annotation attachments.
+    func reopenCanvas(matching rawImage: NSImage, annotations: [Annotation]) -> NSImage? {
+        for annotation in annotations {
+            guard let attachment = annotation.stitchAttachment, let id = attachment.pieceID else { continue }
+            guard pieces.contains(where: { $0.id == id && $0.lineageID == attachment.lineageID }) else { return nil }
+        }
+        guard let document = restore(),
+              let cached = rawImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let protection = StitchAnnotationTransforms.protectedRegions(annotations, in: document,
+            scale: CGFloat(cached.width) / rawImage.size.width)
+        guard let canonical = StitchRenderer.render(document, protectedRegions: protection),
+              canonical.width == cached.width, canonical.height == cached.height else { return nil }
+        for annotation in annotations where annotation.tool == .loupe { annotation.bakedBlurNSImage = nil }
+        return NSImage(cgImage: canonical, size: rawImage.size)
+    }
+
     private static func png(_ image: CGImage) -> Data? {
         let data = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil) else { return nil }

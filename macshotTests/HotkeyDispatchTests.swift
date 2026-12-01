@@ -100,7 +100,7 @@ final class HotkeyDispatchTests: XCTestCase {
             captureArea: {}, captureFullScreen: {}, recordArea: {}, recordScreen: {},
             historyOverlay: {}, captureOCR: {}, quickCapture: {}, scrollCapture: {},
             openFromClipboard: {}, captureLastArea: {}, pinFromClipboard: {},
-            clearHistory: {}, stitchCapture: { count.value += 1 })
+            clearHistory: {}, stitchCapture: { count.value += 1 }, recordGIF: {})
         try body(count)
     }
 

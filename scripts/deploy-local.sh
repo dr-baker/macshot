@@ -53,6 +53,7 @@ if ! xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGNING_ALLOWED=NO \
   ARCHS="$(uname -m)" \
+  MACSHOT_BUNDLE_IDENTIFIER="$bundle_id" \
   CURRENT_PROJECT_VERSION="$(date -u +%s)" \
   build > "$build_log" 2>&1; then
   tail -80 "$build_log" >&2
@@ -61,6 +62,12 @@ fi
 
 if [[ ! -d "$product_path" ]]; then
   echo "Build succeeded but $product_path is missing" >&2
+  exit 1
+fi
+
+ocr_info="$product_path/Contents/XPCServices/macshotOCR.xpc/Contents/Info.plist"
+if [[ ! -f "$ocr_info" || "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$ocr_info")" != "$bundle_id.ocr" ]]; then
+  echo "Missing or unexpected OCR service identity in $product_path" >&2
   exit 1
 fi
 
@@ -95,7 +102,7 @@ sign() {
   codesign --force --options runtime --timestamp=none --sign "$identity" "$1"
 }
 
-# Sign Sparkle's nested services without the main app's sandbox entitlements.
+# Sign the OCR service and Sparkle helpers without the main app's sandbox entitlements.
 while IFS= read -r -d '' item; do sign "$item"; done < <(find "$app_path/Contents" -name '*.xpc' -print0)
 while IFS= read -r -d '' item; do sign "$item"; done < <(find "$app_path/Contents" -name '*.app' -print0)
 autoupdate="$app_path/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"

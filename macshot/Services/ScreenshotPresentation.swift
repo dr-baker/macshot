@@ -107,7 +107,8 @@ struct ScreenshotPresentation {
         snapshot(BeautifyConfig(mode: .rounded, styleIndex: input.styleIndex,
             padding: paperPadding, cornerRadius: 0, shadowRadius: BeautifyRenderer.stitchPaperShadow.radius, bgRadius: 0,
             isWindowSnap: false, customBackgroundImage: input.customBackgroundImage,
-            backgroundBlur: input.backgroundBlur, cachedBackgroundCGImage: input.cachedBackgroundCGImage))
+            backgroundBlur: input.backgroundBlur, backgroundEnabled: input.backgroundEnabled,
+            cachedBackgroundCGImage: input.cachedBackgroundCGImage))
     }
 
     func render(_ image: NSImage) -> NSImage? {
@@ -266,6 +267,7 @@ struct ScreenshotPresentation {
             let bgRadius: CGFloat
             let isWindowSnap: Bool
             let backgroundBlur: CGFloat
+            let backgroundEnabled: Bool
             let customBackground: Bool
             let background: CGImage?
 
@@ -278,6 +280,7 @@ struct ScreenshotPresentation {
                 bgRadius = projected ? 0 : config.bgRadius
                 isWindowSnap = !projected && config.isWindowSnap
                 backgroundBlur = projected && !config.isCustomBackground ? 0 : config.backgroundBlur
+                backgroundEnabled = config.backgroundEnabled
                 customBackground = config.isCustomBackground
                 background = config.isCustomBackground ? config.cachedBackgroundCGImage : nil
             }
@@ -286,7 +289,8 @@ struct ScreenshotPresentation {
                 a.mode == b.mode && a.styleIndex == b.styleIndex && a.padding == b.padding
                     && a.cornerRadius == b.cornerRadius && a.shadowRadius == b.shadowRadius
                     && a.bgRadius == b.bgRadius && a.isWindowSnap == b.isWindowSnap
-                    && a.backgroundBlur == b.backgroundBlur && a.customBackground == b.customBackground
+                    && a.backgroundBlur == b.backgroundBlur && a.backgroundEnabled == b.backgroundEnabled
+                    && a.customBackground == b.customBackground
                     && a.background === b.background
             }
         }

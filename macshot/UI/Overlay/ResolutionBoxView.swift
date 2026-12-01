@@ -56,6 +56,7 @@ final class ResolutionBoxView: ScreenshotPanelView, NSTextFieldDelegate {
         addSubview(presetsButton)
 
         layoutPieces()
+        refreshPanelAppearance()
     }
 
     required init?(coder: NSCoder) { fatalError() }

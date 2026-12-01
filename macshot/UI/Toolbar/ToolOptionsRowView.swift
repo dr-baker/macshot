@@ -40,12 +40,12 @@ class ToolOptionsRowView: ScreenshotPanelView {
         case fontSizeDecrease, fontSizeValue, fontSizeIncrease
         case textFillToggle, textFillSwatch, textOutlineToggle, textOutlineSwatch
         case textStrokeToggle, textStrokeSwatch, textCancel, textConfirm
-        case measureUnits, measureLimit, measureHint
+        case measureUnits, measureScale, measureLimit, measureHint
         case stampSizeTitle, stampSizeSlider, stampSizeValue, stampQuickChoices, stampMore, stampLoad
         case stampEmoji(String)
         case censorDrawTitle, censorDrawMode, censorAutoTitle
         case redactText, redactPII, redactFaces, redactPeople
-        case beautifyToggle, beautifyMode, beautifySwatch, beautifyDisclosure
+        case beautifyToggle, beautifyMode, beautifyBackground, beautifySwatch, beautifyDisclosure
         case beautifyTitle(BeautifyProperty), beautifySlider(BeautifyProperty)
         case annotationOutlineToggle, annotationOutlineSwatch
         case loupeOutlineToggle, loupeOutlineSwatch
@@ -340,7 +340,8 @@ class ToolOptionsRowView: ScreenshotPanelView {
         // ── Smart marker toggle ──
         if tool == .marker {
             curX = addSeparator(at: curX, before: .markerSmart)
-            curX = addToggle(.markerSmart, at: curX, title: L("Smart"), isOn: ov.smartMarkerEnabled) { [weak ov, weak self] isOn in
+            curX = addToggle(.markerSmart, at: curX, title: L("Smart"), isOn: ov.smartMarkerEnabled,
+                             toolTip: L("Smart snaps the highlighter to lines of text. Hold Shift for a straight line.")) { [weak ov, weak self] isOn in
                 ov?.smartMarkerEnabled = isOn
                 UserDefaults.standard.set(isOn, forKey: "smartMarkerEnabled")
                 ov?.updateCursorForCurrentTool()
@@ -1158,9 +1159,11 @@ class ToolOptionsRowView: ScreenshotPanelView {
         return curX
     }
 
-    private func addToggle(_ role: ControlRole, at x: CGFloat, title: String, isOn: Bool, action: @escaping (Bool) -> Void) -> CGFloat {
+    private func addToggle(_ role: ControlRole, at x: CGFloat, title: String, isOn: Bool, toolTip: String? = nil,
+                           action: @escaping (Bool) -> Void) -> CGFloat {
         var curX = x
         let btn = makeButton(role, title: title, type: .switch)
+        btn.toolTip = toolTip
         btn.state = isOn ? .on : .off
         btn.font = NSFont.systemFont(ofSize: 10, weight: .medium)
         btn.contentTintColor = panelForegroundColor.withAlphaComponent(0.7)
@@ -1443,14 +1446,39 @@ class ToolOptionsRowView: ScreenshotPanelView {
         return curX
     }
 
+    static let measureScaleButtonTag = 960
+
     private func addMeasureToggle(at x: CGFloat, ov: OverlayView) -> CGFloat {
         var curX = x
-        let seg = makeSegments(.measureUnits, labels: ["px", "pt"], action: #selector(measureUnitChanged(_:)))
-        seg.selectedSegment = ov.currentMeasureInPoints ? 1 : 0
-        seg.frame = NSRect(x: curX, y: (rowHeight - 22) / 2, width: 60, height: 22)
-        (seg.cell as? NSSegmentedCell)?.segmentStyle = .roundRect
-        addSubview(seg)
-        curX += 72
+        if ov.measureCalibration == nil {
+            let seg = makeSegments(.measureUnits, labels: ["px", "pt"], action: #selector(measureUnitChanged(_:)))
+            seg.selectedSegment = ov.currentMeasureInPoints ? 1 : 0
+            seg.frame = NSRect(x: curX, y: (rowHeight - 22) / 2, width: 60, height: 22)
+            (seg.cell as? NSSegmentedCell)?.segmentStyle = .roundRect
+            addSubview(seg)
+            curX += 68
+        }
+
+        // Real-world scale: "Set Scale..." until one exists, then the scale
+        // itself ("Scale: mm") opens the same popover to change or remove it.
+        let scaleTitle: String
+        if let calibration = ov.measureCalibration {
+            scaleTitle = String(format: L("Scale: %@"), calibration.unit.symbol)
+        } else {
+            scaleTitle = L("Set Scale...")
+        }
+        let scaleButton = makeButton(.measureScale, title: scaleTitle, action: #selector(measureScaleClicked(_:)))
+        scaleButton.bezelStyle = .roundRect
+        scaleButton.controlSize = .small
+        scaleButton.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        scaleButton.image = NSImage(systemSymbolName: "ruler", accessibilityDescription: nil)
+        scaleButton.imagePosition = .imageLeading
+        scaleButton.toolTip = L("Measure in mm, cm, m, inches or feet using something of known length in the image")
+        scaleButton.tag = Self.measureScaleButtonTag
+        scaleButton.sizeToFit()
+        scaleButton.frame.origin = NSPoint(x: curX, y: (rowHeight - scaleButton.frame.height) / 2)
+        addSubview(scaleButton)
+        curX += scaleButton.frame.width + 8
 
         curX = addToggle(.measureLimit, at: curX, title: L("Limit to selection"), isOn: ov.currentMeasureClampToSelection) { [weak ov] isOn in
             ov?.currentMeasureClampToSelection = isOn
@@ -1648,14 +1676,30 @@ class ToolOptionsRowView: ScreenshotPanelView {
         // Shadow slider
         curX = addBeautifySlider(.shadow, at: curX, label: L("Shadow"), value: ov.beautifyShadowRadius, min: 0, max: 100, isEnabled: controlsEnabled, action: #selector(beautifyShadowChanged(_:)))
 
+        let backgroundOn = ov.beautifyBackgroundEnabled
+        let bgBtn = makeButton(.beautifyBackground, title: L("Background"),
+            action: #selector(beautifyBackgroundChanged(_:)), type: .switch, isEnabled: controlsEnabled)
+        bgBtn.state = backgroundOn ? .on : .off
+        bgBtn.font = NSFont.systemFont(ofSize: 10, weight: .medium)
+        if let cell = bgBtn.cell as? NSButtonCell {
+            cell.attributedTitle = NSAttributedString(string: L("Background"), attributes: [
+                .foregroundColor: panelForegroundColor.withAlphaComponent(controlsEnabled ? 0.85 : 0.35),
+                .font: NSFont.systemFont(ofSize: 10, weight: .medium)
+            ])
+        }
+        bgBtn.sizeToFit()
+        bgBtn.frame.origin = NSPoint(x: curX, y: (rowHeight - bgBtn.frame.height) / 2)
+        addSubview(bgBtn)
+        curX += bgBtn.frame.width + 4
+
         // Blur slider — only shown for custom image backgrounds
         if ov.beautifyStyleIndex == -1 {
-            curX = addBeautifySlider(.blur, at: curX, label: L("Blur"), value: ov.beautifyBackgroundBlur, min: 0, max: 50, isEnabled: controlsEnabled, action: #selector(beautifyBlurChanged(_:)))
+            curX = addBeautifySlider(.blur, at: curX, label: L("Blur"), value: ov.beautifyBackgroundBlur, min: 0, max: 50, isEnabled: controlsEnabled && backgroundOn, action: #selector(beautifyBlurChanged(_:)))
         }
 
         curX = addSeparator(at: curX, before: .beautifySwatch)
 
-        // Gradient style picker — swatch preview + dropdown arrow
+        // Frame presets stay available with a transparent background.
         curX += 2
         let swatchSize: CGFloat = 22
         let swatchBtn = makeButton(.beautifySwatch, isEnabled: controlsEnabled)
@@ -1729,6 +1773,16 @@ class ToolOptionsRowView: ScreenshotPanelView {
         guard let ov = overlayView else { return }
         ov.beautifyCornerRadius = CGFloat(sender.floatValue)
         UserDefaults.standard.set(sender.doubleValue, forKey: "beautifyCornerRadius")
+        ov.needsDisplay = true
+        ov.onContentChanged?()
+    }
+
+    @objc private func beautifyBackgroundChanged(_ sender: NSButton) {
+        guard let ov = overlayView else { return }
+        ov.beautifyBackgroundEnabled = sender.state == .on
+        UserDefaults.standard.set(sender.state == .on, forKey: "beautifyBackgroundEnabled")
+        ov.cachedCompositedImage = nil
+        ov.rebuildToolbarLayout()
         ov.needsDisplay = true
         ov.onContentChanged?()
     }
@@ -2001,6 +2055,10 @@ class ToolOptionsRowView: ScreenshotPanelView {
     @objc private func italicToggled() { overlayView?.textEditor.toggleItalic(); overlayView.map { $0.applyTextFormattingToSelectedAnnotations(); $0.needsDisplay = true; rebuild(for: $0.currentTool) } }
     @objc private func underlineToggled() { overlayView?.textEditor.toggleUnderline(); overlayView.map { $0.applyTextFormattingToSelectedAnnotations(); $0.needsDisplay = true; rebuild(for: $0.currentTool) } }
     @objc private func strikethroughToggled() { overlayView?.textEditor.toggleStrikethrough(); overlayView.map { $0.applyTextFormattingToSelectedAnnotations(); $0.needsDisplay = true; rebuild(for: $0.currentTool) } }
+
+    @objc private func measureScaleClicked(_ sender: NSButton) {
+        overlayView?.beginMeasureScale(anchorView: sender)
+    }
 
     @objc private func measureUnitChanged(_ sender: NSSegmentedControl) {
         guard let ov = overlayView else { return }

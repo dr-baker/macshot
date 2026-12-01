@@ -269,6 +269,7 @@ class ToolbarLayout {
     static var accentColor: NSColor { currentPalette.accent }
     static var iconColor: NSColor { currentPalette.icon }
     static var bgColor: NSColor { currentPalette.bg }
+    static var usesLightPalette: Bool { resolvedAppearance.bestMatch(from: [.darkAqua, .aqua]) == .aqua }
     static var handleColor: NSColor { accentColor }
     static let cornerRadius: CGFloat = 6
 
@@ -294,7 +295,7 @@ class ToolbarLayout {
 
     // Bottom toolbar items (drawing tools + colors + undo/redo + processing actions)
     static func bottomButtons(
-        selectedTool: AnnotationTool, selectedColor: NSColor, beautifyEnabled: Bool = false,
+        selectedTool: AnnotationTool?, selectedColor: NSColor, beautifyEnabled: Bool = false,
         beautifyStyleIndex: Int = 0, hasAnnotations: Bool = false, isRecording: Bool = false,
         effectsActive: Bool = false, stitchSeamsVisible: Bool = true, stitchTransition: StitchTransition = .wave
     ) -> [ToolbarButton] {
@@ -306,7 +307,7 @@ class ToolbarLayout {
         // Get enabled tools from UserDefaults — migrate: only add tools that are brand-new.
         // Track introduced tools in `knownToolRawValues` so user-disabled tools are never re-enabled.
         let allKnownToolRawValues = AnnotationTool.allCases
-            .filter { $0 != .select && $0 != .translateOverlay }
+            .filter { $0 != .translateOverlay }
             .map { $0.rawValue }
         var enabledRawValues = UserDefaults.standard.array(forKey: "enabledTools") as? [Int]
         let knownToolRawValues = UserDefaults.standard.array(forKey: "knownToolRawValues") as? [Int]
@@ -327,6 +328,7 @@ class ToolbarLayout {
         }
 
         let tools: [(AnnotationTool, String, String)] = [
+            (.select, "cursorarrow", L("Select & Move")),
             (.pencil, "scribble", L("Pencil (Draw)")),
             (.line, "line.diagonal", L("Line")),
             (.arrow, "arrow.up.right", L("Arrow")),
@@ -336,14 +338,14 @@ class ToolbarLayout {
                 if #available(macOS 14.0, *) { return "highlighter" }
                 return "paintbrush.pointed.fill"
             }(), L("Marker")),
-            (.text, "textformat", L("Text")),
+            (.text, "_custom.text", L("Text")),
             (.number, "1.circle.fill", L("Number")),
             (.pixelate, "_custom.checkerboard", L("Censor (Pixelate / Blur / Solid)")),
             (.highlight, "sun.max", L("Highlight (Spotlight)")),
             (.loupe, "magnifyingglass", L("Magnify (Loupe)")),
             (.stamp, "face.smiling", L("Stamp / Emoji")),
             (.colorSampler, "eyedropper", L("Color Picker")),
-            (.measure, "ruler", L("Measure (px)")),
+            (.measure, "ruler", L("Measure")),
             (.stitch, "scissors", L("Stitch")),
         ]
 

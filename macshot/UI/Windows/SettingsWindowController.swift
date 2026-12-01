@@ -59,13 +59,17 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private var saveActionPopup: NSPopUpButton!
     private var copyPathAfterSaveCheckbox: NSButton!
     private var ocrActionPopup: NSPopUpButton!
+    private var pinPlacementPopup: NSPopUpButton!
     private var copySoundCheckbox: NSButton!
     // rememberSelectionCheckbox removed — selection is always saved for "Capture Last Area"
     private var rememberToolCheckbox: NSButton!
+    private var startCapturesInMoveModeCheckbox: NSButton!
     private var thumbnailCheckbox: NSButton!
     private var thumbnailAutoDismissStepper: NSStepper!
     private var thumbnailAutoDismissField: NSTextField!
     private var thumbnailStackingPopup: NSPopUpButton!
+    private var thumbnailClickActionPopup: NSPopUpButton!
+    private var thumbnailEditBehaviorPopup: NSPopUpButton!
     private var thumbnailCornerPopup: NSPopUpButton!
     private var thumbnailLetterboxCheckbox: NSButton!
     private var historyUnlimitedCheckbox: NSButton!
@@ -100,10 +104,13 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private var betaUpdateCheckbox: NSButton!
     private var accentColorWell: NSColorWell!
     private var bgColorWell: NSColorWell!
+    private var presetColorStack: NSStackView?
+    private weak var presetColorAddButton: NSButton?
     private var themePresetPopup: NSPopUpButton!
     private var screenshotAppearanceView: ScreenshotAppearanceSettingsView?
     private var quickModePopup: NSPopUpButton!
     private var quickCaptureOpenEditorCheckbox: NSButton!
+    private var openEditorAfterSelectionCheckbox: NSButton!
     private var closeEditorAfterCopyCheckbox: NSButton!
     private var imageFormatPopup: NSPopUpButton!
     private var clipboardFormatCheckbox: NSButton!
@@ -143,6 +150,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private var webcamSizeSlider: NSSlider!
     private var webcamSizeLabel: NSTextField!
     private var webcamShapePopup: NSPopUpButton!
+    private var webcamSnapCheckbox: NSButton!
     // Scroll capture controls
     private var scrollAutoScrollCheckbox: NSButton!
     private var scrollSpeedPopup: NSPopUpButton!
@@ -792,6 +800,18 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.addArrangedSubview(indented(closeEditorAfterCopyCheckbox))
         stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
 
+        // Where pins from the capture overlay open
+        pinPlacementPopup = NSPopUpButton()
+        for placement in PinPlacement.allCases {
+            pinPlacementPopup.addItem(withTitle: placement.title)
+            pinPlacementPopup.lastItem?.representedObject = placement.rawValue
+        }
+        pinPlacementPopup.target = self
+        pinPlacementPopup.action = #selector(pinPlacementChanged(_:))
+
+        stack.addArrangedSubview(labeledRow(L("Pin position:"), controls: [pinPlacementPopup]))
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
+
         // OCR & QR action dropdown
         ocrActionPopup = NSPopUpButton()
         ocrActionPopup.addItems(withTitles: [
@@ -806,8 +826,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.setCustomSpacing(12, after: stack.arrangedSubviews.last!)
 
         // Checkboxes
+        openEditorAfterSelectionCheckbox = SettingsAccentStyle.checkbox(title: L("Open in Editor right after selection"), target: self, action: #selector(openEditorAfterSelectionChanged(_:)))
         copySoundCheckbox = SettingsAccentStyle.checkbox(title: L("Play sound on capture"), target: self, action: #selector(copySoundChanged(_:)))
         rememberToolCheckbox = SettingsAccentStyle.checkbox(title: L("Remember last selected tool"), target: self, action: #selector(rememberToolChanged(_:)))
+        startCapturesInMoveModeCheckbox = SettingsAccentStyle.checkbox(title: L("Start captures in move mode"), target: self, action: #selector(startCapturesInMoveModeChanged(_:)))
         thumbnailCheckbox = SettingsAccentStyle.checkbox(title: L("Show floating thumbnail after capture"), target: self, action: #selector(thumbnailChanged(_:)))
         snapGuidesCheckbox = SettingsAccentStyle.checkbox(title: L("Show snap alignment guides"), target: self, action: #selector(snapGuidesChanged(_:)))
         boundarySnapCheckbox = SettingsAccentStyle.checkbox(title: L("Snap selection edges to image boundaries"), target: self, action: #selector(boundarySnapChanged(_:)))
@@ -832,7 +854,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         filenameTemplatePreview.textColor = .secondaryLabelColor
         filenameTemplatePreview.lineBreakMode = .byTruncatingMiddle
 
-        for cb in [copySoundCheckbox!, rememberToolCheckbox!, thumbnailCheckbox!] {
+        for cb in [openEditorAfterSelectionCheckbox!, copySoundCheckbox!, startCapturesInMoveModeCheckbox!, rememberToolCheckbox!, thumbnailCheckbox!] {
             stack.addArrangedSubview(indented(cb))
             stack.setCustomSpacing(6, after: stack.arrangedSubviews.last!)
         }
@@ -865,6 +887,39 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         thumbnailStackingPopup.action = #selector(thumbnailStackingChanged(_:))
 
         stack.addArrangedSubview(indented(labeledRow(L("  Multiple previews:"), controls: [thumbnailStackingPopup!])))
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
+
+        // Click on the preview image itself
+        thumbnailClickActionPopup = NSPopUpButton()
+        let clickTitles: [(ThumbnailClickAction, String)] = [
+            (.dismiss, L("Dismiss")),
+            (.openEditor, L("Open in Editor")),
+            (.copy, L("Copy & dismiss")),
+            (.nothing, L("Do nothing")),
+        ]
+        for (action, title) in clickTitles {
+            thumbnailClickActionPopup.addItem(withTitle: title)
+            thumbnailClickActionPopup.lastItem?.representedObject = action.rawValue
+        }
+        thumbnailClickActionPopup.target = self
+        thumbnailClickActionPopup.action = #selector(thumbnailClickActionChanged(_:))
+        stack.addArrangedSubview(indented(labeledRow(L("  Click on preview:"), controls: [thumbnailClickActionPopup!])))
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
+
+        // What happens to the preview while it is open in the editor
+        thumbnailEditBehaviorPopup = NSPopUpButton()
+        let editTitles: [(ThumbnailEditBehavior, String)] = [
+            (.dismiss, L("Close preview")),
+            (.keep, L("Keep in stack")),
+            (.returnAfterClose, L("Return to stack when editor closes")),
+        ]
+        for (behavior, title) in editTitles {
+            thumbnailEditBehaviorPopup.addItem(withTitle: title)
+            thumbnailEditBehaviorPopup.lastItem?.representedObject = behavior.rawValue
+        }
+        thumbnailEditBehaviorPopup.target = self
+        thumbnailEditBehaviorPopup.action = #selector(thumbnailEditBehaviorChanged(_:))
+        stack.addArrangedSubview(indented(labeledRow(L("  When opened in Editor:"), controls: [thumbnailEditBehaviorPopup!])))
         stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
 
         thumbnailCornerPopup = NSPopUpButton()
@@ -1440,6 +1495,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stopCommandShortcutRecording()
         stopToolShortcutRecording()
 
+        HotkeyManager.shared.suspend()
         recordingSlot = slot
         sender.title = L("Press keys...")
         hotkeyFields[slot]?.stringValue = L("Waiting...")
@@ -1458,7 +1514,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             if modifiers.contains(.control) { carbonMods |= UInt32(controlKey) }
             let keyCode = UInt32(event.keyCode)
             if carbonMods == 0 && !HotkeyManager.isFunctionKey(keyCode) { return nil }
-            HotkeyManager.saveHotkey(for: slot, keyCode: keyCode, modifiers: carbonMods)
+            let displaced = HotkeyManager.assignHotkey(for: slot, keyCode: keyCode, modifiers: carbonMods)
+            for other in displaced {
+                self.hotkeyFields[other]?.stringValue = HotkeyManager.displayString(for: other)
+            }
             self.hotkeyFields[slot]?.stringValue = HotkeyManager.displayString(for: slot)
             self.stopShortcutRecording()
             self.onHotkeyChanged?()
@@ -1477,18 +1536,23 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     @objc private func resetShortcut(_ sender: NSButton) {
         guard let slot = HotkeyManager.HotkeySlot(rawValue: sender.tag) else { return }
         stopShortcutRecording()
-        HotkeyManager.saveHotkey(for: slot, keyCode: slot.defaultKeyCode, modifiers: slot.defaultModifiers)
+        let displaced = HotkeyManager.assignHotkey(for: slot, keyCode: slot.defaultKeyCode, modifiers: slot.defaultModifiers)
+        for other in displaced {
+            hotkeyFields[other]?.stringValue = HotkeyManager.displayString(for: other)
+        }
         hotkeyFields[slot]?.stringValue = HotkeyManager.displayString(for: slot)
         onHotkeyChanged?()
     }
 
     private func stopShortcutRecording() {
+        let wasRecording = recordingSlot != nil
         if let slot = recordingSlot {
             hotkeyButtons[slot]?.title = L("Set")
             hotkeyFields[slot]?.stringValue = HotkeyManager.displayString(for: slot)
         }
         recordingSlot = nil
         if let m = localMonitor { NSEvent.removeMonitor(m); localMonitor = nil }
+        if wasRecording { HotkeyManager.shared.resume() }
     }
 
     // MARK: - Editor Command Shortcuts
@@ -1505,6 +1569,8 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stopShortcutRecording()
         stopCommandShortcutRecording()
         stopToolShortcutRecording()
+        // A global hotkey on the same chord would swallow the key press.
+        HotkeyManager.shared.suspend()
         recordingCommandAction = action
         sender.title = L("Press keys...")
         commandShortcutFields[action]?.stringValue = L("Waiting...")
@@ -1554,12 +1620,14 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     }
 
     private func stopCommandShortcutRecording() {
+        let wasRecording = recordingCommandAction != nil
         if let action = recordingCommandAction {
             commandShortcutFields[action]?.stringValue = EditorCommandShortcutManager.displayString(for: action)
             commandShortcutButtons[action]?.title = L("Set")
         }
         recordingCommandAction = nil
         if let monitor = localMonitor { NSEvent.removeMonitor(monitor); localMonitor = nil }
+        if wasRecording { HotkeyManager.shared.resume() }
     }
 
     // MARK: - Overlay Tool Shortcuts
@@ -1635,6 +1703,18 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
     // MARK: - Tools Tab
 
+    private static var annotationTools: [(tool: AnnotationTool, label: String)] {
+        [
+            (.select, L("Select & Move")),
+            (.pencil, L("Pencil")), (.line, L("Line")), (.arrow, L("Arrow")),
+            (.rectangle, L("Rectangle")),
+            (.ellipse, L("Ellipse")), (.marker, L("Marker")), (.text, L("Text")),
+            (.number, L("Number / Counter")), (.pixelate, L("Censor")),
+            (.highlight, L("Highlight (Spotlight)")),
+            (.loupe, L("Magnify (Loupe)")), (.stamp, L("Stamp / Emoji")), (.colorSampler, L("Color Picker")), (.measure, L("Measure")), (.stitch, L("Stitch")),
+        ]
+    }
+
     private func makeToolsTabView() -> NSView {
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -1648,7 +1728,26 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.alignment = .leading
         stack.spacing = 0
         stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 16, right: 20)
+        // A checkbox leads this tab rather than a small section header, so it
+        // needs some room under the toolbar's separator line.
+        stack.edgeInsets = NSEdgeInsets(top: 12, left: 20, bottom: 16, right: 20)
+
+        // ── Hide the whole bottom toolbar (#490) ─────────────
+        let hideBottomToolbarCheckbox = SettingsAccentStyle.checkbox(
+            title: L("Hide the bottom toolbar"),
+            target: self,
+            action: #selector(hideBottomToolbarChanged(_:)))
+        hideBottomToolbarCheckbox.state =
+            UserDefaults.standard.bool(forKey: OverlayView.hideBottomToolbarKey) ? .on : .off
+        stack.addArrangedSubview(hideBottomToolbarCheckbox)
+        stack.setCustomSpacing(4, after: stack.arrangedSubviews.last!)
+
+        let hideBottomToolbarNote = NSTextField(
+            labelWithString: L("Pick tools with their keyboard shortcuts instead."))
+        hideBottomToolbarNote.font = NSFont.systemFont(ofSize: 11)
+        hideBottomToolbarNote.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(hideBottomToolbarNote)
+        stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
 
         // ── Annotation Tools ─────────────────────────────────
         stack.addArrangedSubview(sectionHeader(L("Annotation Tools")))
@@ -1660,16 +1759,8 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.addArrangedSubview(noteA)
         stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
-        let annotationTools: [(AnnotationTool, String)] = [
-            (.pencil, L("Pencil")), (.line, L("Line")), (.arrow, L("Arrow")),
-            (.rectangle, L("Rectangle")),
-            (.ellipse, L("Ellipse")), (.marker, L("Marker")), (.text, L("Text")),
-            (.number, L("Number / Counter")), (.pixelate, L("Censor")),
-            (.highlight, L("Highlight (Spotlight)")),
-            (.loupe, L("Magnify (Loupe)")), (.stamp, L("Stamp / Emoji")), (.colorSampler, L("Color Picker")), (.measure, L("Measure")), (.stitch, L("Stitch")),
-        ]
         let enabledTools = UserDefaults.standard.array(forKey: "enabledTools") as? [Int]
-        let toolsGrid = makeToggleGrid(items: annotationTools.map { (tag: $0.rawValue, label: $1) },
+        let toolsGrid = makeToggleGrid(items: Self.annotationTools.map { (tag: $0.tool.rawValue, label: $0.label) },
                                        defaultsKey: "enabledTools", enabledValues: enabledTools)
         stack.addArrangedSubview(toolsGrid)
         toolsGrid.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
@@ -1712,6 +1803,35 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
                                               defaultsKey: "enabledActions", enabledValues: enabledActions)
         stack.addArrangedSubview(rightActionsGrid)
         rightActionsGrid.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40).isActive = true
+        stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
+
+        // ── Default Colors ───────────────────────────────────
+        stack.addArrangedSubview(sectionHeader(L("Default Colors")))
+        stack.setCustomSpacing(4, after: stack.arrangedSubviews.last!)
+
+        let colorsNote = NSTextField(labelWithString: L("The preset swatches in the color picker."))
+        colorsNote.font = NSFont.systemFont(ofSize: 11)
+        colorsNote.textColor = .secondaryLabelColor
+        stack.addArrangedSubview(colorsNote)
+        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
+
+        stack.addArrangedSubview(makeDefaultColorsGrid())
+        stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
+
+        let addColorBtn = NSButton(title: L("Add Color"), target: self, action: #selector(addPresetColor(_:)))
+        addColorBtn.bezelStyle = .rounded
+        presetColorAddButton = addColorBtn
+        updatePresetColorAddButton()
+        let resetColorsBtn = NSButton(title: L("Reset to default"), target: self,
+                                      action: #selector(resetPresetColorsClicked(_:)))
+        resetColorsBtn.bezelStyle = .inline
+        resetColorsBtn.controlSize = .small
+
+        let colorsButtonsRow = NSStackView(views: [addColorBtn, resetColorsBtn])
+        colorsButtonsRow.orientation = .horizontal
+        colorsButtonsRow.spacing = 8
+        colorsButtonsRow.alignment = .centerY
+        stack.addArrangedSubview(colorsButtonsRow)
 
         let clipView = scroll.contentView
         scroll.documentView = stack
@@ -1804,7 +1924,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stack.setCustomSpacing(10, after: stack.arrangedSubviews.last!)
 
         recordingOnStopPopup = NSPopUpButton()
-        recordingOnStopPopup.addItems(withTitles: [L("Open editor"), L("Show in Finder"), L("Copy to clipboard")])
+        recordingOnStopPopup.addItems(withTitles: [L("Open editor"), L("Show in Finder"), L("Copy to clipboard"), L("Save + copy to clipboard")])
         recordingOnStopPopup.target = self
         recordingOnStopPopup.action = #selector(recordingOnStopChanged(_:))
         stack.addArrangedSubview(labeledRow(L("When done:"), controls: [recordingOnStopPopup]))
@@ -1865,6 +1985,11 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         webcamShapePopup.target = self
         webcamShapePopup.action = #selector(webcamShapeChanged(_:))
         stack.addArrangedSubview(labeledRow(L("Shape:"), controls: [webcamShapePopup]))
+        stack.setCustomSpacing(8, after: stack.arrangedSubviews.last!)
+
+        webcamSnapCheckbox = SettingsAccentStyle.checkbox(title: L("Snap webcam to corners when moved"),
+                                      target: self, action: #selector(webcamSnapChanged(_:)))
+        stack.addArrangedSubview(webcamSnapCheckbox)
         stack.setCustomSpacing(20, after: stack.arrangedSubviews.last!)
 
         // ── Scroll Capture ────────────────────────────────────
@@ -2650,6 +2775,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
             UserDefaults.standard.set(legacyAutoCopy ? 0 : 1, forKey: "ocrAction")
         }
         ocrActionPopup.selectItem(at: UserDefaults.standard.integer(forKey: "ocrAction"))
+        pinPlacementPopup.selectItem(at: pinPlacementPopup.indexOfItem(withRepresentedObject: PinPlacement.current.rawValue))
         captureMenuOrder = CaptureMenuItemID.orderedItems()
         rebuildCaptureMenuOrderRows()
 
@@ -2660,6 +2786,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
         let rememberTool = UserDefaults.standard.object(forKey: "rememberLastTool") as? Bool ?? true
         rememberToolCheckbox.state = rememberTool ? .on : .off
+        startCapturesInMoveModeCheckbox.state = OverlayView.startCapturesInMoveModeSetting ? .on : .off
 
         let thumbnail = UserDefaults.standard.object(forKey: "showFloatingThumbnail") as? Bool ?? true
         thumbnailCheckbox.state = thumbnail ? .on : .off
@@ -2671,6 +2798,15 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
         let stacking = UserDefaults.standard.object(forKey: "thumbnailStacking") as? Bool ?? true
         thumbnailStackingPopup.selectItem(at: stacking ? 0 : 1)
+
+        let clickAction = ThumbnailClickAction.current.rawValue
+        if let item = thumbnailClickActionPopup.itemArray.first(where: { $0.representedObject as? String == clickAction }) {
+            thumbnailClickActionPopup.select(item)
+        }
+        let editBehavior = ThumbnailEditBehavior.current.rawValue
+        if let item = thumbnailEditBehaviorPopup.itemArray.first(where: { $0.representedObject as? String == editBehavior }) {
+            thumbnailEditBehaviorPopup.select(item)
+        }
 
         let thumbnailCorner = UserDefaults.standard.string(forKey: "thumbnailCorner") ?? "bottomRight"
         switch thumbnailCorner {
@@ -2740,6 +2876,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         quickModePopup.select(
             quickModePopup.itemArray.first { $0.representedObject as? Int == quickMode.rawValue })
         quickCaptureOpenEditorCheckbox.state = UserDefaults.standard.bool(forKey: "quickCaptureOpenEditor") ? .on : .off
+        openEditorAfterSelectionCheckbox.state = UserDefaults.standard.bool(forKey: "openEditorAfterSelection") ? .on : .off
         closeEditorAfterCopyCheckbox.state = UserDefaults.standard.bool(forKey: "closeEditorAfterCopy") ? .on : .off
 
         selectImageFormat(ImageEncoder.format)
@@ -2766,6 +2903,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         switch onStop {
         case "finder": recordingOnStopPopup.selectItem(at: 1)
         case "clipboard": recordingOnStopPopup.selectItem(at: 2)
+        case "save": recordingOnStopPopup.selectItem(at: 3)
         default: recordingOnStopPopup.selectItem(at: 0)
         }
 
@@ -2785,6 +2923,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         updateWebcamSizeLabel()
 
         webcamShapePopup.selectItem(at: (UserDefaults.standard.string(forKey: "webcamShape") ?? "circle") == "roundedRect" ? 1 : 0)
+        webcamSnapCheckbox.state = WebcamPlacement.snapsToCorners ? .on : .off
 
         // Scroll Capture
         let autoScroll = UserDefaults.standard.object(forKey: "scrollAutoScrollEnabled") as? Bool ?? false
@@ -2852,11 +2991,19 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
               let action = SaveActionPreference(rawValue: raw) else { return }
         SaveActionPreference.current = action
     }
+    @objc private func pinPlacementChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? Int,
+              let placement = PinPlacement(rawValue: raw) else { return }
+        PinPlacement.current = placement
+    }
     @objc private func copyPathAfterSaveChanged(_ sender: NSButton) {
         ImageSaveService.copyPathAfterSave = sender.state == .on
     }
     @objc private func copySoundChanged(_ sender: NSButton) {
         UserDefaults.standard.set(sender.state == .on, forKey: "playCopySound")
+    }
+    @objc private func startCapturesInMoveModeChanged(_ sender: NSButton) {
+        UserDefaults.standard.set(sender.state == .on, forKey: OverlayView.startCapturesInMoveModeKey)
     }
     @objc private func rememberToolChanged(_ sender: NSButton) {
         let enabled = sender.state == .on
@@ -2887,6 +3034,16 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     @objc private func thumbnailStackingChanged(_ sender: NSPopUpButton) {
         UserDefaults.standard.set(sender.indexOfSelectedItem == 0, forKey: "thumbnailStacking")
     }
+    @objc private func thumbnailClickActionChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              ThumbnailClickAction(rawValue: raw) != nil else { return }
+        UserDefaults.standard.set(raw, forKey: ThumbnailClickAction.userDefaultsKey)
+    }
+    @objc private func thumbnailEditBehaviorChanged(_ sender: NSPopUpButton) {
+        guard let raw = sender.selectedItem?.representedObject as? String,
+              ThumbnailEditBehavior(rawValue: raw) != nil else { return }
+        UserDefaults.standard.set(raw, forKey: ThumbnailEditBehavior.userDefaultsKey)
+    }
     @objc private func thumbnailCornerChanged(_ sender: NSPopUpButton) {
         let values = ["bottomRight", "bottomLeft", "topRight", "topLeft"]
         UserDefaults.standard.set(values[sender.indexOfSelectedItem], forKey: "thumbnailCorner")
@@ -2898,6 +3055,9 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     }
     @objc private func quickCaptureOpenEditorChanged(_ sender: NSButton) {
         UserDefaults.standard.set(sender.state == .on, forKey: "quickCaptureOpenEditor")
+    }
+    @objc private func openEditorAfterSelectionChanged(_ sender: NSButton) {
+        UserDefaults.standard.set(sender.state == .on, forKey: "openEditorAfterSelection")
     }
     @objc private func closeEditorAfterCopyChanged(_ sender: NSButton) {
         UserDefaults.standard.set(sender.state == .on, forKey: "closeEditorAfterCopy")
@@ -2978,7 +3138,7 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     }
 
     @objc private func recordingOnStopChanged(_ sender: NSPopUpButton) {
-        let values = ["editor", "finder", "clipboard"]
+        let values = ["editor", "finder", "clipboard", "save"]
         UserDefaults.standard.set(values[sender.indexOfSelectedItem], forKey: "recordingOnStop")
     }
     @objc private func hideRecordingHUDChanged(_ sender: NSButton) {
@@ -2987,7 +3147,13 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
 
     @objc private func webcamPositionChanged(_ sender: NSPopUpButton) {
         let values = ["bottomRight", "bottomLeft", "topRight", "topLeft"]
-        UserDefaults.standard.set(values[sender.indexOfSelectedItem], forKey: "webcamPosition")
+        if let position = WebcamPosition(rawValue: values[sender.indexOfSelectedItem]) {
+            WebcamPlacement.saveCorner(position)
+        }
+    }
+
+    @objc private func webcamSnapChanged(_ sender: NSButton) {
+        UserDefaults.standard.set(sender.state == .on, forKey: WebcamPlacement.snapKey)
     }
 
     @objc private func webcamSizeChanged(_ sender: NSSlider) {
@@ -3040,9 +3206,9 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     }
     @objc private func toggleItemChanged(_ sender: NSButton) {
         let key = sender.identifier?.rawValue ?? "enabledTools"
-        let allTools: [AnnotationTool] = [.pencil, .line, .arrow, .rectangle,
-                                          .ellipse, .marker, .text, .number, .pixelate, .highlight, .loupe, .stamp, .colorSampler, .measure, .stitch]
-        let defaultValues: [Int] = key == "enabledTools" ? allTools.map { $0.rawValue } : ToolbarActionPreferences.defaultEnabledRawValues
+        let defaultValues = key == "enabledTools"
+            ? Self.annotationTools.map { $0.tool.rawValue }
+            : ToolbarActionPreferences.defaultEnabledRawValues
         var enabled = UserDefaults.standard.array(forKey: key) as? [Int] ?? defaultValues
         if sender.state == .on { if !enabled.contains(sender.tag) { enabled.append(sender.tag) } }
         else { enabled.removeAll { $0 == sender.tag } }
@@ -3097,6 +3263,125 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     private func notifyToolbarColorChange() {
         NotificationCenter.default.post(name: .toolbarColorsDidChange, object: nil)
     }
+
+    // MARK: - Default colors
+
+    private func makeDefaultColorsGrid() -> NSView {
+        let stack = NSStackView()
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 10
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        presetColorStack = stack
+        rebuildPresetColorRows()
+        return stack
+    }
+
+    private func rebuildPresetColorRows() {
+        guard let stack = presetColorStack else { return }
+        // Release the shared color panel from a well that is about to go away; otherwise
+        // the panel keeps driving a removed well whose tag now names a different swatch.
+        deactivatePresetColorWells(in: stack)
+        stack.arrangedSubviews.forEach {
+            stack.removeArrangedSubview($0)
+            $0.removeFromSuperview()
+        }
+        updatePresetColorAddButton()
+
+        let colors = PresetColorPalette.colors
+        guard !colors.isEmpty else {
+            let empty = NSTextField(labelWithString: L("No default colors."))
+            empty.font = NSFont.systemFont(ofSize: 11)
+            empty.textColor = .secondaryLabelColor
+            stack.addArrangedSubview(empty)
+            return
+        }
+
+        for start in stride(from: 0, to: colors.count, by: Self.presetColorsPerRow) {
+            var cells: [NSView] = []
+            for index in start..<min(start + Self.presetColorsPerRow, colors.count) {
+                let well = OpaqueColorWell(frame: NSRect(x: 0, y: 0, width: 44, height: 32))
+                well.color = colors[index]
+                well.tag = index
+                well.target = self
+                well.action = #selector(presetColorChanged(_:))
+
+                let remove = NSButton(title: "", target: self, action: #selector(removePresetColor(_:)))
+                remove.image = NSImage(systemSymbolName: "minus.circle.fill", accessibilityDescription: L("Delete"))
+                remove.isBordered = false
+                remove.imagePosition = .imageOnly
+                remove.contentTintColor = .secondaryLabelColor
+                remove.toolTip = L("Delete")
+                remove.tag = index
+                remove.translatesAutoresizingMaskIntoConstraints = false
+                remove.widthAnchor.constraint(equalToConstant: 16).isActive = true
+                remove.heightAnchor.constraint(equalToConstant: 16).isActive = true
+
+                let cell = NSStackView(views: [well, remove])
+                cell.orientation = .horizontal
+                cell.spacing = 0
+                cell.alignment = .centerY
+                cells.append(cell)
+            }
+
+            let row = NSStackView(views: cells)
+            row.orientation = .horizontal
+            row.spacing = 12
+            row.alignment = .centerY
+            stack.addArrangedSubview(row)
+        }
+    }
+
+    /// Kept in step with `ColorPickerView`, so the settings grid folds the same way.
+    private static let presetColorsPerRow = 6
+
+    private func updatePresetColorAddButton() {
+        presetColorAddButton?.isEnabled = PresetColorPalette.colors.count < PresetColorPalette.maxCount
+    }
+
+    private func deactivatePresetColorWells(in view: NSView) {
+        for subview in view.subviews {
+            if let well = subview as? NSColorWell, well.isActive { well.deactivate() }
+            deactivatePresetColorWells(in: subview)
+        }
+    }
+
+    @objc private func presetColorChanged(_ sender: NSColorWell) {
+        var colors = PresetColorPalette.colors
+        // Swatches are stored as opaque sRGB hex; a color without an sRGB form (a pattern)
+        // can't be stored, so the well goes back to the saved swatch instead.
+        guard sender.tag < colors.count, PresetColorPalette.hex(sender.color) != nil else {
+            if sender.tag < colors.count { sender.color = colors[sender.tag] }
+            return
+        }
+        colors[sender.tag] = sender.color.withAlphaComponent(1)
+        PresetColorPalette.save(colors)
+    }
+
+    @objc private func addPresetColor(_ sender: NSButton) {
+        var colors = PresetColorPalette.colors
+        guard colors.count < PresetColorPalette.maxCount else {
+            updatePresetColorAddButton()
+            return
+        }
+        colors.append(colors.last ?? .systemRed)
+        PresetColorPalette.save(colors)
+        rebuildPresetColorRows()
+    }
+
+    @objc private func removePresetColor(_ sender: NSButton) {
+        var colors = PresetColorPalette.colors
+        guard sender.tag < colors.count else { return }
+        colors.remove(at: sender.tag)
+        PresetColorPalette.save(colors)
+        rebuildPresetColorRows()
+    }
+
+    @objc private func resetPresetColorsClicked(_ sender: NSButton) {
+        PresetColorPalette.reset()
+        rebuildPresetColorRows()
+    }
+
     @objc private func copyUploadURL(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue, id.hasPrefix("link::") else { return }
         let url = String(id.dropFirst(6))
@@ -3123,6 +3408,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
     @objc private func doubleClickToCopyChanged(_ sender: NSButton) {
         UserDefaults.standard.set(sender.state == .on, forKey: "doubleClickToCopy")
     }
+    @objc private func hideBottomToolbarChanged(_ sender: NSButton) {
+        UserDefaults.standard.set(sender.state == .on, forKey: OverlayView.hideBottomToolbarKey)
+    }
+
     @objc private func hideCaptureInstructionsChanged(_ sender: NSButton) {
         UserDefaults.standard.set(sender.state == .on, forKey: "hideCaptureInstructions")
     }
@@ -3180,7 +3469,10 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         let template = raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? FilenameFormatter.defaultRecordingTemplate : raw
         let sampleDate = sampleFilenameDate()
         let sampleIndex = template.contains("{index}") ? 1 : nil
-        let base = FilenameFormatter.format(template: template, windowTitle: nil, index: sampleIndex, date: sampleDate, fallback: FilenameFormatter.defaultRecordingTemplate)
+        let base = FilenameFormatter.formatRelativePath(
+            template: template, appName: "Safari", index: sampleIndex, date: sampleDate,
+            fallback: FilenameFormatter.defaultRecordingTemplate
+        ).joined(separator: "/")
         preview.stringValue = "\(L("Preview:")) \(base).mp4"
     }
 
@@ -3376,6 +3668,16 @@ class SettingsWindowController: NSWindowController, NSToolbarDelegate, NSWindowD
         stopToolShortcutRecording()
         (NSApp.delegate as? AppDelegate)?.returnFocusIfNeeded()
     }
+
+    /// Recording a shortcut suspends every global hotkey, and the recorder
+    /// only sees key presses while Settings is key. Switching to another app
+    /// mid-recording must not leave the hotkeys off until Settings returns.
+    func windowDidResignKey(_ notification: Notification) {
+        // The key monitor is shared with the tool-shortcut recorder, so only
+        // stop the recorders that suspended the hotkeys.
+        if recordingSlot != nil { stopShortcutRecording() }
+        if recordingCommandAction != nil { stopCommandShortcutRecording() }
+    }
 }
 
 // MARK: - NSTextFieldDelegate (live filename preview)
@@ -3497,5 +3799,39 @@ extension SettingsWindowController {
         popover.behavior = .transient
         popover.show(relativeTo: sourceView.bounds, of: sourceView, preferredEdge: .maxY)
         filenameTemplateInfoPopover = popover
+    }
+}
+
+/// A color well for the opaque preset swatches: the color panel hides its opacity slider
+/// while this well drives it, since the swatches are stored as 6-digit hex.
+private final class OpaqueColorWell: NSColorWell {
+    private var panelShowedAlpha: Bool?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        if #available(macOS 14.0, *) { supportsAlpha = false }
+    }
+
+    required init?(coder: NSCoder) {
+        super.init(coder: coder)
+        if #available(macOS 14.0, *) { supportsAlpha = false }
+    }
+
+    override func activate(_ exclusive: Bool) {
+        super.activate(exclusive)
+        if #available(macOS 14.0, *) { return }
+        // Before macOS 14 the panel's alpha setting is global; restore it for the
+        // toolbar theme wells, which do keep alpha.
+        let panel = NSColorPanel.shared
+        if panelShowedAlpha == nil { panelShowedAlpha = panel.showsAlpha }
+        panel.showsAlpha = false
+    }
+
+    override func deactivate() {
+        super.deactivate()
+        if let showed = panelShowedAlpha {
+            NSColorPanel.shared.showsAlpha = showed
+            panelShowedAlpha = nil
+        }
     }
 }

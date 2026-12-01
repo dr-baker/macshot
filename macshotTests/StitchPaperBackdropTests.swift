@@ -33,13 +33,23 @@ final class StitchPaperBackdropTests: XCTestCase {
         XCTAssertTrue(preview.isOpaque)
         preview.image = ImageProbe.solidImage(width: 20, height: 20,
             color: CGColor(srgbRed: 0, green: 0, blue: 1, alpha: 1))
-        let bitmap = try XCTUnwrap(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
-        preview.cacheDisplay(in: preview.bounds, to: bitmap)
-        let margin = try XCTUnwrap(bitmap.colorAt(x: 1, y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
-        XCTAssertEqual(margin.redComponent, 0.15, accuracy: 0.03)
-        XCTAssertEqual(margin.greenComponent, margin.redComponent, accuracy: 0.001)
-        XCTAssertEqual(margin.blueComponent, margin.redComponent, accuracy: 0.001)
-        XCTAssertEqual(margin.alphaComponent, 1)
+        // Render into a specified color space so the sampled pixels are
+        // independent of the display profile AppKit uses for window snapshots.
+        let colorSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try XCTUnwrap(CGContext(data: nil, width: Int(preview.bounds.width.rounded(.up)),
+            height: Int(preview.bounds.height.rounded(.up)), bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        preview.draw(preview.bounds)
+        NSGraphicsContext.restoreGraphicsState()
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        // Read the sRGB bytes directly. AppKit's colorAt can apply display
+        // transforms even when the bitmap was rendered in a fixed color space.
+        var margin = [Int](repeating: 0, count: bitmap.samplesPerPixel)
+        bitmap.getPixel(&margin, atX: 1, y: bitmap.pixelsHigh / 2)
+        let gray = Int((0.15 * 255).rounded())
+        XCTAssertEqual(margin, [gray, gray, gray, 255])
         let center = try XCTUnwrap(bitmap.colorAt(x: Int(preview.presentationRect.midX),
             y: bitmap.pixelsHigh / 2)?.usingColorSpace(.sRGB))
         XCTAssertGreaterThan(center.blueComponent, 0.95)
