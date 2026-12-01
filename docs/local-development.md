@@ -176,6 +176,7 @@ the Gradients picker. Wallpaper decoding and thumbnails run off the main thread.
 
 ## Drive and profile Macshot Pro Dev
 
+For measured before-and-after results on this Mac, see the [performance report](performance.md).
 Run `scripts/macshotctl --help` from a checkout. The controller targets the
 installed development bundle explicitly. `status` prints its version, build and
 PID as JSON. `windows` lists its accessibility windows and their bounds.
