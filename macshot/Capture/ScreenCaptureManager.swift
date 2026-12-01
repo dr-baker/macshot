@@ -403,35 +403,47 @@ class ScreenCaptureManager {
                 y: primaryHeight - appKitFrame.maxY,
                 width: appKitFrame.width,
                 height: appKitFrame.height)
-            let config = SCScreenshotConfiguration()
-            config.width = Int(rect.width * screen.backingScaleFactor)
-            config.height = Int(rect.height * screen.backingScaleFactor)
-            config.showsCursor = showsCursor
-            // Rectangle screenshots omit window framing by default on
-            // macOS 26. Preserve the shadows visible on the desktop.
-            config.ignoreShadows = false
-            config.displayIntent = .local
-            config.dynamicRange = .sdr
+            let width = Int(rect.width * screen.backingScaleFactor)
+            let height = Int(rect.height * screen.backingScaleFactor)
             timing?("SCK rect capture begin screen=\(index) rect=\(Int(rect.origin.x)),\(Int(rect.origin.y)) \(Int(rect.width))x\(Int(rect.height))")
-            let result = await captureScreenshotOutput(rect: rect, configuration: config)
-            guard
-                result.error == nil,
-                let output = result.output,
-                let image = output.sdrImage ?? output.hdrImage
-            else {
-                let reason = result.error?.localizedDescription ?? "no image returned"
-                timing?("SCK rect capture failed screen=\(index) error=\(reason)")
-                continue
+            // The rectangle-only API captures the display's native pixels without the cursor.
+            // Keep explicit configuration for cursor capture and mixed-display layouts.
+            let image: CGImage
+            if screens.count == 1, !showsCursor,
+               let snapshot = try? await SCScreenshotManager.captureImage(in: rect),
+               snapshot.width == width, snapshot.height == height,
+               snapshot.bitsPerComponent == 8, snapshot.colorSpace?.model == .rgb,
+               !isUnderPaintedCapture(snapshot) {
+                image = snapshot
+            } else {
+                let config = SCScreenshotConfiguration()
+                config.width = width
+                config.height = height
+                config.showsCursor = showsCursor
+                // Rectangle screenshots omit window framing by default on
+                // macOS 26. Preserve the shadows visible on the desktop.
+                config.ignoreShadows = false
+                config.displayIntent = .local
+                config.dynamicRange = .sdr
+                let result = await captureScreenshotOutput(rect: rect, configuration: config)
+                guard
+                    result.error == nil,
+                    let output = result.output,
+                    let configuredImage = output.sdrImage ?? output.hdrImage
+                else {
+                    let reason = result.error?.localizedDescription ?? "no image returned"
+                    timing?("SCK rect capture failed screen=\(index) error=\(reason)")
+                    continue
+                }
+                // Some Retina setups return a full-size buffer painted only in its top-left.
+                // Let the content-filter fallback retry that display.
+                guard !isUnderPaintedCapture(configuredImage) else {
+                    timing?("SCK rect capture under-painted screen=\(index), fallback")
+                    continue
+                }
+                image = configuredImage
             }
             timing?("SCK rect capture end screen=\(index) pixels=\(image.width)x\(image.height)")
-            // On some setups (macOS 27, closed-lid MacBook, two 5K displays at
-            // 2x) the main display comes back as a full-size buffer with only
-            // the 1x content painted top-left. The content-filter path
-            // captures it correctly.
-            if isUnderPaintedCapture(image) {
-                timing?("SCK rect capture under-painted screen=\(index) pixels=\(image.width)x\(image.height), fallback")
-                continue
-            }
             let capture = ScreenCapture(screen: screen, image: image)
             captures.append(capture)
             onCapture?(capture)

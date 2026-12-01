@@ -38,7 +38,20 @@ The table compares on-demand acquisition methods on the same 3456×2234 display.
 | Same prepared filter, reversed trial order | 106.5 ms | 109.0 ms | 20 |
 | Screenshot with a freshly enumerated display filter | 110.5 ms | 146.0 ms | 12 |
 
-The stream preserved the display ICC profile but changed screenshot colors. A static panel with six solid sRGB colors gave identical repeated captures within each method. Even with an explicit BGRA stream, the methods differed by up to five levels per 8-bit channel inside the panel. The prepared-filter screenshot reproduced the panel and shadow pixels exactly, but its initial timing gain disappeared on the repeat run. The installed app retains the rectangle request.
+The stream preserved the display ICC profile but changed screenshot colors. A static panel with six solid sRGB colors gave identical repeated captures within each method. Even with an explicit BGRA stream, the methods differed by up to five levels per 8-bit channel inside the panel. The prepared-filter screenshot reproduced the panel and shadow pixels exactly, but its initial timing gain disappeared on the repeat run.
+
+### Faster single-display capture with the cursor hidden
+
+The fork now uses ScreenCaptureKit’s rectangle-only `captureImage(in:)` on a single display when the cursor is hidden. It checks the native pixel dimensions, RGB format, bit depth and painted corners. On a mismatch or error it retries with the existing configured screenshot. Cursor-on capture and multiple displays still use explicit configuration.
+
+| Fixture | Configured screenshot | Rectangle-only screenshot | Samples per method |
+|---|---:|---:|---:|
+| Borderless panel with a shadow | 111 ms | 72 ms | 6 |
+| Titled window with a shadow, reversed test order | 121 ms | 107.5 ms | 18 |
+
+These are acquisition times through receipt of a full-resolution image. On the 3456×2234 display both methods returned the same color profile and pixel format. In all 18 titled-window trials the 590×434 pixel crop matched exactly in both native RGB and sRGB, including the title bar, wide-gamut colors and surrounding shadow. Positive controls with shadows disabled or the cursor enabled changed the expected pixels. A separate transient-menu trial matched the shadow but did not cover the menu body. The improved build has no new end-to-end overlay timing.
+
+Macshot also skips the WindowServer window-list query when neither screenshot filename template uses `{window}`. The query took a median of 26.5 ms over 15 calls on this Mac and previously ran concurrently with capture. Its full duration cannot be counted as an overlay latency saving.
 
 ## Encoding, stitching and history
 

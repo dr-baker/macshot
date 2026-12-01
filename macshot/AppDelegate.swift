@@ -1440,8 +1440,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         previousApp = NSWorkspace.shared.frontmostApplication
         trace?.mark("frontmost application captured")
         capturedWindowTitle = nil
-        let focusedWindowPID = previousApp?.processIdentifier
-        resolveFocusedWindowTitleAsync(for: focusedWindowPID, sessionID: sessionID)
+        let defaults = UserDefaults.standard
+        if [FilenameFormatter.userDefaultsKey, FilenameFormatter.noAppUserDefaultsKey].contains(where: {
+            defaults.string(forKey: $0)?.contains("{window}") == true
+        }) {
+            resolveFocusedWindowTitleAsync(for: previousApp?.processIdentifier, sessionID: sessionID)
+        }
 
         // When "remember last tool" is off, clear persisted effects/beautify
         // so new OverlayView instances start clean.
@@ -1578,9 +1582,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // (menu extras, app menus, Raycast-style panels) that disappears once
         // anything steals focus. Overlay windows haven't been ordered-front yet
         // so they won't appear in the capture.
+        #if !LOCAL_DEV
         let captureContext = measureCaptureTiming("makeImmediateCaptureContext") {
             ScreenCaptureManager.makeImmediateCaptureContext()
         }
+        #endif
         let trace = captureTimingTrace
         let sessionID = captureSessionID
 
