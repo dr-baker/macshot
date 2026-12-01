@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""Drive the installed development app and profile reproducible synthetic workloads."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import re
+import plistlib
+import statistics
+import subprocess
+import sys
+import tempfile
+from urllib.parse import urlencode
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = Path("/Applications/Macshot Pro Dev.app")
+ACTIONS = ("history", "settings", "open", "edit", "capture", "capture-fullscreen",
+           "capture-last", "quick-capture", "scroll-capture", "ocr", "ocr-translate",
+           "record", "record-fullscreen", "stop-recording")
+SOURCES = {
+    "gif": ["macshot/Capture/GIFEncoder.swift"],
+    "scroll": ["macshot/Capture/" + name + ".swift" for name in
+               ("ScrollFrameAnalyzer", "ScrollFrameMatcher", "ScrollStitcher")],
+}
+DRIVERS = {"gif": "benchmark-gif-encoding.swift", "scroll": "profile-scroll.swift"}
+
+
+def output(*args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
+
+
+def status():
+    with (APP / "Contents/Info.plist").open("rb") as info:
+        bundle = plistlib.load(info)
+    executable = str(APP / "Contents/MacOS" / bundle["CFBundleExecutable"])
+    for line in output("ps", "-Aww", "-o", "pid=,comm=").splitlines():
+        pid, command = line.split(None, 1)
+        if command == executable:
+            break
+    else:
+        pid = None
+    return {"path": str(APP), "pid": int(pid) if pid else None,
+            "version": bundle["CFBundleShortVersionString"], "build": bundle["CFBundleVersion"],
+            "bundle_id": bundle["CFBundleIdentifier"]}
+
+
+def positive(value):
+    number = int(value)
+    if number < 1:
+        raise argparse.ArgumentTypeError("expected a positive integer")
+    return number
+
+
+def benchmark(args):
+    source = args.source.resolve()
+    suites = [*SOURCES, "clipboard"] if args.suite == "all" else [args.suite]
+    report = {"schema": 1, "revision": output("git", "rev-parse", "HEAD", cwd=source),
+              "modified": bool(output("git", "status", "--porcelain", cwd=source)),
+              "machine": output("sysctl", "-n", "hw.model"), "macOS": platform.mac_ver()[0],
+              "compiler": output("xcrun", "swiftc", "--version"), "samples": args.samples,
+              "drivers": {}, "measurements_ms": {}}
+    with tempfile.TemporaryDirectory(prefix="macshot-profile-") as directory:
+        for suite in suites:
+            binary = Path(directory) / suite
+            metrics = report["measurements_ms"]
+            if suite == "clipboard":
+                builder = ROOT / "scripts/build-clipboard-profiler.sh"
+                driver = ROOT / "scripts/profile-clipboard-png.swift"
+                report["drivers"][suite] = hashlib.sha256(builder.read_bytes() + driver.read_bytes()).hexdigest()
+                subprocess.run([builder, source, binary], check=True)
+                report["clipboard_sha256"] = {}
+                report["clipboard_bytes"] = {}
+                for fixture in ("ordinary", "retina", "translucent", "gradient"):
+                    result = json.loads(output(binary, str(args.samples), fixture))
+                    metrics["clipboard.png." + fixture] = result["png_ms"]
+                    report["clipboard_sha256"][fixture] = result["output_sha256"]
+                    report["clipboard_bytes"][fixture] = result["bytes"]
+                continue
+            driver = ROOT / "scripts" / DRIVERS[suite]
+            report["drivers"][suite] = hashlib.sha256(driver.read_bytes()).hexdigest()
+            subprocess.run(["xcrun", "swiftc", "-O", "-whole-module-optimization",
+                            "-parse-as-library", *[source / p for p in SOURCES[suite]],
+                            driver, "-o", binary], check=True)
+            if suite == "gif":
+                for pattern in ("static", "cursor", "changing"):
+                    values = []
+                    for _ in range(args.samples):
+                        frames = 300 if pattern == "changing" else 900
+                        result = json.loads(output(binary, str(frames), "640", "360", pattern))
+                        values.append(1000 * result["seconds"])
+                    metrics["gif." + pattern] = statistics.median(values)
+            elif suite == "scroll":
+                report["scroll_sha256"] = {}
+                for fixture in ("page", "sticky-header"):
+                    result = json.loads(output(binary, str(args.samples), fixture))
+                    for key in ("match_ms", "stitch_ms"):
+                        metrics[f"scroll.{fixture}.{key[:-3]}"] = result[key]
+                    report["scroll_sha256"][fixture] = result["output_sha256"]
+    return report
+
+
+def compare(args):
+    before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
+    for key in ("schema", "machine", "macOS", "compiler", "drivers", "samples", "scroll_sha256", "clipboard_sha256"):
+        if before.get(key) != after.get(key):
+            raise ValueError("incompatible benchmark field: " + key)
+    old, new = (r["measurements_ms"] for r in (before, after))
+    if old.keys() != new.keys() or not old:
+        raise ValueError("benchmark cases differ or are empty")
+    result = {}
+    for name in old:
+        if not all(math.isfinite(v) and v > 0 for v in (old[name], new[name])):
+            raise ValueError("invalid duration for " + name)
+        ratio = old[name] / new[name]
+        result[name] = {"before_ms": old[name], "after_ms": new[name],
+                        "speedup": ratio, "met_target": ratio >= args.target}
+    return result
+
+
+def capture_summary(path):
+    sessions = []
+    pending = None
+    for line in path.read_text().splitlines():
+        if not line.startswith("{"):
+            continue  # log stream can also print its filter banner.
+        message = json.loads(line).get("eventMessage", "")
+        mark = re.fullmatch(r"([0-9.]+)ms \(\+[0-9.]+\) \[[^]]+\] (.+)", message)
+        if not mark:
+            continue
+        elapsed, label = float(mark[1]), mark[2]
+        if label.startswith("startCapture entered"):
+            pending = {}
+            sessions.append(pending)
+        if pending is None:
+            continue
+        if label.startswith("SCK rect capture begin") and "capture_begin_ms" not in pending:
+            pending["capture_begin_ms"] = elapsed
+        elif label.startswith("SCK rect capture end") and "capture_begin_ms" in pending and "capture_ms" not in pending:
+            pending["capture_ms"] = elapsed - pending["capture_begin_ms"]
+        elif label == "overlays installed and shown — INTERACTIVE":
+            pending["interactive_ms"] = elapsed
+            pending = None
+    times = [s["interactive_ms"] for s in sessions if "interactive_ms" in s]
+    if not times:
+        raise ValueError("no complete capture in timing log")
+    return {"sessions": sessions, "completed": len(times), "median_interactive_ms": statistics.median(times)}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("status", help="print installed build and running PID")
+    commands.add_parser("windows", help="inspect the dev app's visible accessibility windows")
+    action = commands.add_parser("action", help="dispatch a URL to the installed dev app")
+    action.add_argument("name", choices=ACTIONS)
+    action.add_argument("value", nargs="?", help="path for open, ID for edit, optional language for ocr-translate")
+    timing = commands.add_parser("timings", help="stream live capture, hotkey, and clipboard timing events as NDJSON")
+    timing.add_argument("--seconds", type=positive, default=30)
+    summary = commands.add_parser("capture-summary", help="summarize interactive latency from a timings log")
+    summary.add_argument("log", type=Path)
+    sample = commands.add_parser("sample", help="collect a live CPU stack profile")
+    sample.add_argument("output", type=Path, help="new file for the sample report")
+    sample.add_argument("--seconds", type=positive, default=5)
+    bench = commands.add_parser("bench", help="measure optimized production code with synthetic inputs")
+    bench.add_argument("suite", choices=["all", *SOURCES, "clipboard"])
+    bench.add_argument("--samples", type=positive, default=5)
+    bench.add_argument("--source", type=Path, default=ROOT, help="production source checkout")
+    comparison = commands.add_parser("compare", help="compare matching bench JSON reports")
+    comparison.add_argument("before", type=Path)
+    comparison.add_argument("after", type=Path)
+    comparison.add_argument("--target", type=float, default=2)
+    probe = commands.add_parser("probe", help="run an existing native workflow probe")
+    probe.add_argument("name", choices=["annotation", "editor-move", "history", "history-menu", "video", "ocr", "clipboard"])
+    probe.add_argument("args", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    if args.command == "status":
+        return status()
+    if args.command == "windows":
+        pid = status()["pid"]
+        if not pid:
+            return {"pid": None, "frontmost": False, "windows": []}
+        query = """function run(argv) {
+            const proc = Application("System Events").applicationProcesses.whose({unixId: Number(argv[0])})()[0]
+            return JSON.stringify({pid: proc.unixId(), frontmost: proc.frontmost(), windows: proc.windows().map(
+                win => ({title: win.name(), role: win.role(), position: win.position(), size: win.size()}))})
+        }"""
+        return json.loads(output("osascript", "-l", "JavaScript", "-e", query, str(pid)))
+    if args.command == "action":
+        key = {"open": "file", "edit": "id", "ocr-translate": "target"}.get(args.name)
+        if (args.value and not key) or (args.name in ("open", "edit") and not args.value):
+            parser.error("invalid value for action " + args.name)
+        value = str(Path(args.value).resolve(strict=True)) if args.name == "open" else args.value
+        url = "macshot://" + args.name + ("?" + urlencode({key: value}) if value else "")
+        subprocess.run(["open", "-a", str(APP), url], check=True)
+        return {"dispatched": args.name}
+    if args.command == "timings":
+        pid = status()["pid"]
+        if not pid:
+            parser.error("Macshot Pro Dev must be running")
+        cmd = ["/usr/bin/log", "stream", "--process", str(pid), "--level", "info", "--style", "ndjson",
+               "--predicate", 'category IN {"capture-timing", "hotkey-timing", "clipboard-timing"}',
+               "--timeout", str(args.seconds)]
+        with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as stream:
+            for line in stream.stdout:
+                if line.startswith("{"):
+                    print(line, end="", flush=True)
+            if stream.wait():
+                raise subprocess.CalledProcessError(stream.returncode, cmd)
+        return
+    if args.command == "capture-summary":
+        return capture_summary(args.log)
+    if args.command == "sample":
+        pid = status()["pid"]
+        if not pid:
+            parser.error("Macshot Pro Dev must be running")
+        with args.output.open("x") as destination:
+            subprocess.run(["sample", str(pid), str(args.seconds), "1", "-file", "/dev/stdout"],
+                           check=True, stdout=destination)
+        return {"pid": pid, "profile": str(args.output.resolve())}
+    if args.command == "bench":
+        return benchmark(args)
+    if args.command == "compare":
+        if not math.isfinite(args.target) or args.target <= 0:
+            parser.error("target must be positive and finite")
+        return compare(args)
+    test_probes = {"history-menu": ("HISTORY", "ScreenshotHistoryTests/testRecentMenuBenchmark"),
+                   "editor-move": ("EDITOR_MOVE", "EditorAnnotationMoveTests")}
+    if args.name in test_probes:
+        if args.args:
+            parser.error(args.name + " takes no arguments")
+        variable, test = test_probes[args.name]
+        os.environ[f"TEST_RUNNER_MACSHOT_{variable}_BENCHMARK"] = "1"
+        path = ROOT / "scripts/run-tests.sh"
+        os.execv(path, [str(path), test])
+    script = {"annotation": "probe-annotation-workflows", "history": "probe-history-editor",
+              "video": "probe-video-editor", "ocr": "probe-ocr-service", "clipboard": "profile-clipboard"}[args.name]
+    path = ROOT / "scripts" / (script + ".sh")
+    os.execv(path, [str(path), *args.args])
+
+
+if __name__ == "__main__":
+    try:
+        result = main()
+        if result is not None:
+            print(json.dumps(result, indent=2, sort_keys=True))
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(str(error))

@@ -55,7 +55,7 @@ For just the cold versus settled Accordion comparison:
 scripts/profile-clipboard.sh ClipboardLatencyTests/testSettledAccordionCopyBenchmark
 ```
 
-Pass other test filters to run the background-state or presentation-cache benchmarks described below. Set `CONFIGURATION=Release` for optimized profiling, subject to the compiler issue documented below. Failures retain their diagnostic artifacts.
+Pass other test filters to run the background-state or presentation-cache benchmarks described below. Set `CONFIGURATION=Release` for optimized profiling. Failures retain their diagnostic artifacts.
 
 The app has capture timing instrumentation and a Debug-only timing dialog. That report ends before asynchronous clipboard publication. The reusable clipboard profiler runs through the development test target and measures readable PNG and TIFF data.
 
@@ -71,7 +71,7 @@ scripts/run-tests.sh ClipboardLatencyTests
 
 `testKeyToReadablePasteboardBenchmark` measures readiness. `testStageBenchmark` reports isolated stages. `testPNGCompressionBenchmark` compares compression filters on identical projected pixels. These tests skip unless explicitly enabled.
 
-The initial Release XCTest compile crashed in Swift 6.3.3's `EarlyPerfInliner` on the existing generic `Locked<Value>` test helper destructor. Both paired Release runs used the same temporary empty destructor marked `@_optimize(none)` on that helper. The helper is not used by this pipeline. That workaround and the machine's local compiler-wrapper paths are excluded from commits. Normal Debug tests require neither the destructor workaround nor benchmark activation.
+The initial Release XCTest compile crashed in Swift 6.3.3's `EarlyPerfInliner` on the existing generic `Locked<Value>` test helper destructor. Both paired Release runs used the same temporary empty destructor marked `@_optimize(none)` on that helper. The helper is not used by this pipeline. That workaround and the machine's local compiler-wrapper paths are excluded from commits. The current test target uses the system lock directly and builds with Release optimization.
 
 The combined geometry and clipboard tree receives the final full Debug suite and signed deployment in the coordinating MACSHOT chat. Native copy verification remains a separate check from these synthetic timings.
 

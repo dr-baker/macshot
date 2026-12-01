@@ -173,3 +173,53 @@ shadow. **Roomy** restores wider spacing. The padding slider reaches zero for
 edge-to-edge output. New captures start with narrow spacing; saved preferences
 and existing history retain their frame dimensions. Custom images remain in
 the Gradients picker. Wallpaper decoding and thumbnails run off the main thread.
+
+## Drive and profile Macshot Pro Dev
+
+Run `scripts/macshotctl --help` from a checkout. The controller targets the
+installed development bundle explicitly. `status` prints its version, build and
+PID as JSON. `windows` lists its accessibility windows and their bounds.
+`action` dispatches an existing Macshot URL and reports when Launch Services
+accepts it. Enable the URL scheme in Macshot settings to use those actions.
+
+```sh
+scripts/macshotctl status
+scripts/macshotctl action open "/absolute/path/to/fixture.png"
+scripts/macshotctl windows
+scripts/macshotctl sample /tmp/macshot-cpu.txt --seconds 5
+scripts/macshotctl timings --seconds 30 > /tmp/macshot-capture.ndjson
+scripts/macshotctl capture-summary /tmp/macshot-capture.ndjson
+```
+
+Start `timings` in a second terminal before taking a capture. The event marking
+“overlays installed and shown — INTERACTIVE” measures from Macshot's capture
+entry point through display of the overlay. Clipboard events time the copy command through pasteboard publication, including rendering in the capture overlay or detached editor. `sample` collects stacks from the
+running app while you exercise a workflow and requires a fresh output path.
+
+For repeatable measurements, `bench` compiles optimized production code in a
+temporary directory. It uses synthetic inputs and leaves the system clipboard
+alone. Use the same controller and two source checkouts to compare revisions.
+Each report records the source revision, dirty flag, compiler, machine, fixture
+driver hashes and median durations in milliseconds.
+
+```sh
+scripts/macshotctl bench all --source /path/to/older/checkout > /tmp/before.json
+scripts/macshotctl bench all > /tmp/after.json
+scripts/macshotctl compare /tmp/before.json /tmp/after.json
+```
+
+Use `bench gif`, `bench scroll` or `bench clipboard` to isolate a workload.
+GIF measures wall time through finalization. Scroll measures both shift matching
+and the full two-frame stitch, verifying every output pixel on a plain page and
+one with a fixed header. Clipboard measures PNG encoding and checks the decoded
+pixels and color space. Compare runs on the same machine under similar load.
+The default target is a 2× speedup. `compare` reports the ratio and whether each
+case met the target.
+
+`probe clipboard` drives a synthetic Command-C through the editor and reads PNG
+and TIFF from a private pasteboard. `probe editor-move` times moving an annotation through the next rendered frame on a synthetic 1920×1080 canvas. `probe history-menu` measures first and
+repeat menu preparation with 100 synthetic captures. These use Debug XCTest
+by default. Set `CONFIGURATION=Release` for optimized runs and `MACSHOT_TEST_DERIVED_DATA` to give concurrent builds separate directories. `probe annotation` checks editing workflows in an isolated native
+app. `probe ocr` exercises the sandboxed service, `probe history` opens the
+interactive history harness, and `probe video /absolute/path/to/fixture.mp4`
+opens the video editor harness.

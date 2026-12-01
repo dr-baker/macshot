@@ -17,6 +17,10 @@ test_args=(
   -parallel-testing-enabled NO
   CODE_SIGNING_ALLOWED=NO
 )
+if [[ -n "${MACSHOT_TEST_DERIVED_DATA:-}" ]]; then
+  test_args+=(-derivedDataPath "$MACSHOT_TEST_DERIVED_DATA")
+fi
+
 for test_filter in "$@"; do
   if [[ "$test_filter" == --offline ]]; then
     test_args+=('SWIFT_ACTIVE_COMPILATION_CONDITIONS=$(inherited) OFFLINE')
@@ -60,6 +64,14 @@ if (( test_build_status != 0 || test_summary_status != 0 )); then
   echo "Result bundle: $test_result"
   if (( test_build_status != 0 )); then exit "$test_build_status"; fi
   exit 1
+fi
+
+if [[ "${TEST_RUNNER_MACSHOT_HISTORY_BENCHMARK:-0}" == 1 ]]; then
+  grep '^MACSHOT_HISTORY_MENU_MS ' "$test_log" || { echo "Missing menu benchmark in $test_log" >&2; exit 1; }
+fi
+
+if [[ "${TEST_RUNNER_MACSHOT_EDITOR_MOVE_BENCHMARK:-0}" == 1 ]]; then
+  grep -E '^MACSHOT_(EDITOR|DECORATED)_MOVE_MS ' "$test_log" || { echo "Missing edit benchmark in $test_log" >&2; exit 1; }
 fi
 
 if [[ "${MACSHOT_KEEP_TEST_RESULTS:-0}" == 1 ]]; then

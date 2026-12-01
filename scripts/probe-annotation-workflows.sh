@@ -22,3 +22,4 @@ echo "PROBE APP: $probe_bundle"
 open -n -W --stdout "$probe_directory/run.log" --stderr "$probe_directory/run.err" "$probe_bundle"
 cat "$probe_directory/run.log"
 echo "OUTPUT: $HOME/Library/Containers/com.macshot.workflows-probe/Data/Library/Application Support/annotation-workflows-probe"
+[[ $(tail -n 1 "$probe_directory/run.log") == "DONE failures=0" ]]
