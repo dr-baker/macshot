@@ -25,6 +25,21 @@ Copy uses real editor Command-C routing with synthetic pixels, history and a pri
 
 The editing fixture moves one filled rectangle among eight other annotations using real mouse events. Timing includes painting the resulting 1920×1080 frame in an offscreen Retina bitmap. Five interleaved Release processes per revision each measured twelve gestures per style. Full-redraw comparisons and before/after pixel hashes matched. Display refresh and input-device latency are outside this measurement.
 
+## Capture overlay experiments
+
+The installed app already prepares the overlay window before it needs the screenshot. In five live captures, the median ScreenCaptureKit call took 108.6 ms. The median from receiving the image to showing an interactive overlay was 11.0 ms. These are medians of separate stages.
+
+The table compares on-demand acquisition methods on the same 3456×2234 display. Each row used interleaved trials with half a second between requests. Times end when a full-resolution CGImage is available, before Macshot shows the overlay.
+
+| Alternative | Existing rectangle request | Alternative | Samples per method |
+|---|---:|---:|---:|
+| Start a stream and convert the first complete frame | 112.5 ms | 77.0 ms | 12 |
+| Screenshot with a prepared display filter | 124.5 ms | 111.0 ms | 12 |
+| Same prepared filter, reversed trial order | 106.5 ms | 109.0 ms | 20 |
+| Screenshot with a freshly enumerated display filter | 110.5 ms | 146.0 ms | 12 |
+
+The stream preserved the display ICC profile but changed screenshot colors. A static panel with six solid sRGB colors gave identical repeated captures within each method. Even with an explicit BGRA stream, the methods differed by up to five levels per 8-bit channel inside the panel. The prepared-filter screenshot reproduced the panel and shadow pixels exactly, but its initial timing gain disappeared on the repeat run. The installed app retains the rectangle request.
+
 ## Encoding, stitching and history
 
 | Workflow | Before | After | Speedup |
