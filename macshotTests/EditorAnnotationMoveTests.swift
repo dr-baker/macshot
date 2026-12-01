@@ -82,22 +82,32 @@ final class EditorAnnotationMoveTests: XCTestCase {
         let byteCount = bitmap.bytesPerRow * bitmap.pixelsHigh
         let original = Data(bytes: pointer, count: byteCount)
         var firstFrameTimes: [Double] = [], subsequentFrameTimes: [Double] = []
-        for i in 0..<(profile ? 13 : 1) {
+        func assertPartialRepaint() {
+            let region = view.pendingRects.reduce(CGRect.null) { $0.union($1.intersection(view.bounds)) }
+            XCTAssertFalse(region.isEmpty)
+            XCTAssertFalse(region.contains(view.bounds), "Moving one selected shape should keep the rest of the canvas clean")
+        }
+        for i in 0..<(profile ? 13 : 2) {
             let p = CGPoint(x: mark.boundingRect.midX, y: mark.boundingRect.midY)
             let direction = i.isMultiple(of: 2) ? 1.0 : -1.0
             let q = CGPoint(x: p.x + 12 * direction, y: p.y + 5 * direction)
             let r = CGPoint(x: p.x + 24 * direction, y: p.y + 10 * direction)
             let down = try event(.leftMouseDown, at: p), first = try event(.leftMouseDragged, at: q)
             let second = try event(.leftMouseDragged, at: r), up = try event(.leftMouseUp, at: r)
+            view.pendingRects.removeAll(keepingCapacity: true)
+            let checkDamage = !profile && i == 1
             let begin = ProcessInfo.processInfo.systemUptime
             view.mouseDown(with: down)
+            if checkDamage { assertPartialRepaint(); frame() }
             view.mouseDragged(with: first)
+            if checkDamage { assertPartialRepaint() }
             frame()
             let firstEnd = ProcessInfo.processInfo.systemUptime
             view.mouseDragged(with: second)
+            if checkDamage { assertPartialRepaint() }
             frame()
             let secondEnd = ProcessInfo.processInfo.systemUptime
-            if i == 0 {
+            if i == 0 || checkDamage {
                 let rendered = Data(bytes: pointer, count: byteCount)
                 XCTAssertTrue(rendered != original, "The drag should visibly change the screenshot")
                 frame(full: true)

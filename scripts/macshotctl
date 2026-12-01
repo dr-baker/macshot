@@ -13,7 +13,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 ROOT = Path(__file__).resolve().parents[1]
 APP = Path("/Applications/Macshot Pro Dev.app")
@@ -85,11 +85,15 @@ def benchmark(args):
                             "-parse-as-library", *[source / p for p in SOURCES[suite]],
                             driver, "-o", binary], check=True)
             if suite == "gif":
+                report["gif_sha256"] = {}
                 for pattern in ("static", "cursor", "changing"):
                     values = []
                     for _ in range(args.samples):
                         frames = 300 if pattern == "changing" else 900
                         result = json.loads(output(binary, str(frames), "640", "360", pattern))
+                        digest = result["sha256"]
+                        if report["gif_sha256"].setdefault(pattern, digest) != digest:
+                            raise ValueError("inconsistent GIF output for " + pattern)
                         values.append(1000 * result["seconds"])
                     metrics["gif." + pattern] = statistics.median(values)
             elif suite == "scroll":
@@ -104,12 +108,15 @@ def benchmark(args):
 
 def compare(args):
     before, after = (json.loads(path.read_text()) for path in (args.before, args.after))
-    for key in ("schema", "machine", "macOS", "compiler", "drivers", "samples", "scroll_sha256", "clipboard_sha256"):
+    for key in ("schema", "machine", "macOS", "compiler", "drivers", "samples", "scroll_sha256", "clipboard_sha256", "gif_sha256"):
         if before.get(key) != after.get(key):
             raise ValueError("incompatible benchmark field: " + key)
     old, new = (r["measurements_ms"] for r in (before, after))
     if old.keys() != new.keys() or not old:
         raise ValueError("benchmark cases differ or are empty")
+    gif_cases = {name[4:] for name in old if name.startswith("gif.")}
+    if gif_cases and gif_cases != set(before.get("gif_sha256", {})):
+        raise ValueError("GIF benchmark is missing output digests")
     result = {}
     for name in old:
         if not all(math.isfinite(v) and v > 0 for v in (old[name], new[name])):
@@ -133,13 +140,26 @@ def capture_summary(path):
         elapsed, label = float(mark[1]), mark[2]
         if label.startswith("startCapture entered"):
             pending = {}
+            capture_starts = {}
+            captured_screen = None
             sessions.append(pending)
         if pending is None:
             continue
-        if label.startswith("SCK rect capture begin") and "capture_begin_ms" not in pending:
-            pending["capture_begin_ms"] = elapsed
-        elif label.startswith("SCK rect capture end") and "capture_begin_ms" in pending and "capture_ms" not in pending:
-            pending["capture_ms"] = elapsed - pending["capture_begin_ms"]
+        capture = re.match(r"SCK rect capture (begin|end|failed|under-painted) screen=(\d+)\b", label)
+        if capture:
+            event, screen = capture.groups()
+            if event == "begin":
+                capture_starts[screen] = elapsed
+            elif event == "end" and screen in capture_starts:
+                captured_screen = screen
+                pending["capture_begin_ms"] = capture_starts[screen]
+                pending["capture_ms"] = elapsed - capture_starts.pop(screen)
+            else:
+                capture_starts.pop(screen, None)
+                if screen == captured_screen:
+                    pending.pop("capture_begin_ms", None)
+                    pending.pop("capture_ms", None)
+                    captured_screen = None
         elif label == "overlays installed and shown — INTERACTIVE":
             pending["interactive_ms"] = elapsed
             pending = None
@@ -227,7 +247,7 @@ def main():
         if (args.value and not key) or (args.name in ("open", "edit") and not args.value):
             parser.error("invalid value for action " + args.name)
         value = str(Path(args.value).resolve(strict=True)) if args.name == "open" else args.value
-        url = "macshot://" + args.name + ("?" + urlencode({key: value}) if value else "")
+        url = "macshot://" + args.name + ("?" + urlencode({key: value}, quote_via=quote) if value else "")
         subprocess.run(["open", "-a", str(APP), url], check=True)
         return {"dispatched": args.name}
     if args.command == "timings":

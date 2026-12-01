@@ -205,7 +205,7 @@ For repeatable measurements, `bench` compiles optimized production code in a
 temporary directory. It uses synthetic inputs and leaves the system clipboard
 alone. Use the same controller and two source checkouts to compare revisions.
 Each report records the source revision, dirty flag, compiler, machine, fixture
-driver hashes and median durations in milliseconds.
+driver hashes and median durations in milliseconds. GIF comparisons require identical encoded output for every fixture. Generate both reports with the same controller so each includes those hashes.
 
 ```sh
 scripts/macshotctl bench all --source /path/to/older/checkout > /tmp/before.json

@@ -6,6 +6,7 @@
 // Define BASELINE and supply the previous encoder source to compare its memory
 // and time using identical synthetic input. This does not measure end-to-end UI.
 import Foundation
+import CryptoKit
 import CoreVideo
 import CoreMedia
 import Darwin
@@ -102,9 +103,11 @@ struct GIFEncodingBenchmark {
         let bytes = try FileManager.default.attributesOfItem(atPath: url.path)[.size] as? UInt64 ?? 0
         var usage = rusage()
         getrusage(RUSAGE_SELF, &usage)
+        let digest = SHA256.hash(data: try Data(contentsOf: url, options: .mappedIfSafe))
+            .map { String(format: "%02x", $0) }.joined()
         let result: [String: Any] = ["frames": frames, "width": width, "height": height,
             "pattern": pattern, "seconds": elapsed, "encoderSeconds": encoderSeconds + elapsed - (beforeFinish - start), "finalizeSeconds": elapsed - (beforeFinish - start),
-            "fileBytes": bytes, "residentSamples": samples, "peakResidentBytes": usage.ru_maxrss]
+            "sha256": digest, "fileBytes": bytes, "residentSamples": samples, "peakResidentBytes": usage.ru_maxrss]
         let json = try JSONSerialization.data(withJSONObject: result, options: [.sortedKeys, .prettyPrinted])
         print(String(decoding: json, as: UTF8.self))
     }
