@@ -27,7 +27,7 @@ The editing fixture moves one filled rectangle among eight other annotations usi
 
 ## Capture overlay experiments
 
-The installed app already prepares the overlay window before it needs the screenshot. In five live captures, the median ScreenCaptureKit call took 108.6 ms. The median from receiving the image to showing an interactive overlay was 11.0 ms. These are medians of separate stages.
+The installed app already prepares the overlay window before it needs the screenshot. In five live captures, the median ScreenCaptureKit call took 108.6 ms. The median from receiving the image to showing an interactive overlay was about 11 ms. These are medians of separate stages.
 
 The table compares on-demand acquisition methods on the same 3456×2234 display. Each row used interleaved trials with half a second between requests. Times end when a full-resolution CGImage is available, before Macshot shows the overlay.
 
