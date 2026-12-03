@@ -458,6 +458,8 @@ class OverlayWindowController {
         return state != .idle
     }
 
+    var isKeyOverlay: Bool { overlayWindow?.isKeyWindow == true }
+
     func makeKey() {
         overlayWindow?.ignoresMouseEvents = false
         overlayWindow?.makeKeyAndOrderFront(nil)

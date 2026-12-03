@@ -6460,6 +6460,7 @@ class OverlayView: NSView {
 
     override func mouseDown(with event: NSEvent) {
         if isRecognizingText || isWaitingForSelectionPixels { return }
+        if prepareCaptureSelection != nil, window?.isKeyWindow == false { window?.makeKey() }
         // A second click whose mouse-up never arrived (window ordered out
         // mid-press) must not turn the next press into a copy.
         pendingDoubleClickCopy = nil
@@ -8028,6 +8029,7 @@ class OverlayView: NSView {
 
     override func rightMouseDown(with event: NSEvent) {
         if isRecognizingText || isWaitingForSelectionPixels { return }
+        if prepareCaptureSelection != nil, window?.isKeyWindow == false { window?.makeKey() }
         let point = convert(event.locationInWindow, from: nil)
 
         // Text Fill/Outline color picking handled by ToolOptionsRowView

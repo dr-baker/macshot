@@ -265,6 +265,8 @@ final class LiveAreaCaptureSession {
     private var frames: [CGDirectDisplayID: AreaCaptureFrame] = [:]
     private var backdropTask: Task<Void, Never>?
     private var selectionTask: Task<Void, Never>?
+    private var focusTask: Task<Void, Never>?
+    private var isShowing = false
 
     init?(
         controllers: [OverlayWindowController], priorityScreen: NSScreen?, primaryTop: CGFloat,
@@ -282,6 +284,7 @@ final class LiveAreaCaptureSession {
     }
 
     func show(deadline: DispatchTime) {
+        isShowing = true
         let displays = controllers.compactMap { $0.areaTarget(for: $0.screen.frame) }
         let fetch: @MainActor @Sendable () async -> Void = { [weak self, capture, timing] in
             timing?("area background screenshot begin")
@@ -291,6 +294,7 @@ final class LiveAreaCaptureSession {
                 self.controllers.first { $0.displayID == display }?.setScreenshot(frame.image)
             }
             timing?("area background screenshot end")
+            if !Task.isCancelled { self?.focusSelector() }
         }
         if #available(macOS 26.0, *) {
             // Submit the background request before any panel takes focus.
@@ -303,15 +307,40 @@ final class LiveAreaCaptureSession {
                 guard let self, let controller else { return }
                 self.resolvePixels(for: controller, rect: rect, ready: ready)
             }
-            controller.showOverlay(makeKey: controller === controllers.first)
+            controller.showOverlay(makeKey: false)
+        }
+
+        // Ordering a nonactivating panel is safe while a popup menu tracks.
+        // Taking key focus closes the menu. Keep its pixels in the first
+        // screenshot while offering pointer selection immediately.
+        focusTask = Task.detached(priority: .userInitiated) { [weak self] in
+            guard !Self.hasOnScreenPopupMenu(), !Task.isCancelled else { return }
+            await self?.focusSelector()
         }
     }
 
     func cancel() {
+        isShowing = false
+        focusTask?.cancel()
+        focusTask = nil
         backdropTask?.cancel()
         backdropTask = nil
         selectionTask?.cancel()
         selectionTask = nil
+    }
+
+    private func focusSelector() {
+        guard isShowing, !controllers.contains(where: \.isKeyOverlay) else { return }
+        let pointer = NSEvent.mouseLocation
+        let screen = controllers.first { $0.screen.frame.contains(pointer) } ?? controllers.first
+        screen?.makeKey()
+    }
+
+    nonisolated private static func hasOnScreenPopupMenu() -> Bool {
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]]
+        else { return true }
+        let menuLevel = Int(CGWindowLevelForKey(.popUpMenuWindow))
+        return windows.contains { $0[kCGWindowLayer as String] as? Int == menuLevel }
     }
 
     private func resolvePixels(for controller: OverlayWindowController, rect: CGRect, ready: @escaping () -> Void) {
