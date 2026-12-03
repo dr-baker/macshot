@@ -987,6 +987,7 @@
 "Drag to capture · hold Space to navigate" = "Drag to capture · hold Space to navigate";
 "Navigate the page · release Space to select" = "Navigate the page · release Space to select";
 "Capture failed · try another region" = "Capture failed · try another region";
+"Screen capture timed out. Try again." = "Đã hết thời gian chờ chụp ảnh màn hình. Hãy thử lại.";
 "Capture removed" = "Capture removed";
 
 // Stitch capture dimension guides

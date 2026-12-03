@@ -239,6 +239,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var scrollCapturePreviewPanel: ScrollCapturePreviewPanel?
     private var statusBarMenu: NSMenu?
     private var captureSessionID: UInt = 0
+    private var activeCaptureTask: Task<Void, Never>?
     private var captureTimingTrace: CaptureTimingTrace?
     /// Launch Services can deliver file/URL open requests before
     /// `applicationDidFinishLaunching`. Defer them until launch setup and the
@@ -1429,6 +1430,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // Every caller checked `prepareToStartCapture()`; keep the guards so a
         // future caller can't start a second capture over a running one.
         guard canStartCapture else { return }
+        let startedAt = DispatchTime.now()
         nextRecordingIsGIF = recordingAsGIF
         let trace = makeCaptureTimingTrace()
         captureTimingTrace = trace
@@ -1460,16 +1462,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             UserDefaults.standard.set(false, forKey: "beautifyEnabled")
         }
 
-        // Clean up stale overlays without consuming previousApp — we just set it.
         measureCaptureTiming("dismiss stale overlays") {
-            dismissOverlays(refocusPreviousApp: false)
+            removeCaptureOverlays()
         }
-        isCapturing = true
 
+        let delay = defaults.integer(forKey: "captureDelaySeconds")
         // Hide non-overlay titled windows so they don't end up in the screenshot.
         // Restored in dismissOverlays once capture is over.
         measureCaptureTiming("stash background windows") {
-            stashBackgroundWindows()
+            stashBackgroundWindows(hideOccluded: delay > 0)
         }
 
         // Hide floating thumbnails so they don't appear in the captured image.
@@ -1477,7 +1478,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             for tc in thumbnailControllers { tc.hideWindow() }
         }
 
-        let delay = UserDefaults.standard.integer(forKey: "captureDelaySeconds")
         trace?.mark("capture delay read delay=\(delay)")
 
         if delay > 0 {
@@ -1486,7 +1486,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             return
         }
 
-        performCapture(fromMenu: fromMenu)
+        performCapture(fromMenu: fromMenu, startedAt: startedAt)
     }
 
     private func showPreCaptureCountdown(seconds: Int) {
@@ -1568,13 +1568,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         pendingRestoreLastArea = false
     }
 
-    private func performCapture(fromMenu: Bool) {
+    private func performCapture(fromMenu: Bool, startedAt: DispatchTime = .now()) {
         captureTimingTrace?.mark("performCapture entered fromMenu=\(fromMenu)")
         let screens = measureCaptureTiming("NSScreen.screens") {
             NSScreen.screens
         }
         let mouseLocation = NSEvent.mouseLocation
         let mouseScreen = screens.first { $0.frame.contains(mouseLocation) }
+        let deadline = DesktopCaptureRequests.deadline(startedAt: startedAt, displayCount: screens.count)
 
         // Kick off the screenshot capture on a background queue. Window
         // creation runs on main concurrently — both costs are paid in parallel.
@@ -1584,7 +1585,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // so they won't appear in the capture.
         #if !LOCAL_DEV
         let captureContext = measureCaptureTiming("makeImmediateCaptureContext") {
-            ScreenCaptureManager.makeImmediateCaptureContext()
+            ScreenCaptureManager.makeImmediateCaptureContext(screens: screens)
         }
         #endif
         let trace = captureTimingTrace
@@ -1626,31 +1627,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         pendingFullScreen = false
         pendingFullScreenRecord = false
 
-        // Run the screenshot capture now and dispatch back to main when done.
-        // Window creation above already ran in parallel with the prep that the
-        // background work still has to do.
-        //
-        // Prefer SCScreenshotManager: it honors the "Capture mouse cursor"
-        // toggle even for the enlarged shake-to-find / accessibility cursor,
-        // which CGWindowListCreateImage cannot exclude (the cursor is a
-        // WindowServer layer, not a window). On macOS 26+, use the rect-based
-        // screenshot API to avoid SCShareableContent enumeration in the hot
-        // path. Older SCK fallback still fetches fresh shareable content so
-        // transient UI (menus, Spotlight) is preserved. If SCK fails or can't
-        // cover every display, fall back to the synchronous CGWindowListCreateImage
-        // path (which manually composites the cursor from the prebuilt context).
         let progressive = ProgressiveOverlayState()
-        Task { [weak self] in
+        activeCaptureTask = Task { [weak self] in
+            defer {
+                if let self, self.captureSessionID == sessionID {
+                    self.activeCaptureTask = nil
+                    self.pendingRestoreLastArea = false
+                }
+            }
             trace?.mark("background screenshot begin")
             var captures: [ScreenCapture]? = nil
             if #available(macOS 14.0, *) {
                 // Install each display's overlay as soon as its own capture
                 // lands, cursor display first, instead of waiting for all of them.
                 captures = await ScreenCaptureManager.captureAllScreensImmediatelySCK(
+                    screens: screens,
                     priorityScreen: mouseScreen,
+                    deadline: deadline,
                     timing: { label in trace?.mark(label) },
                     onCapture: { capture in
-                        guard let self = self, self.isCapturing,
+                        guard !Task.isCancelled, let self = self, self.isCapturing,
                               self.captureSessionID == sessionID else { return }
                         guard let controller = controllers.first(where: { $0.screen === capture.screen })
                         else { return }
@@ -1670,66 +1666,61 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
                         if !isFirst { self.refocusOverlay(among: controllers, installed: progressive.installed) }
                     })
             }
+            guard !Task.isCancelled, let self, self.isCapturing, self.captureSessionID == sessionID else { return }
             let remaining = controllers.filter { !progressive.installed.contains(ObjectIdentifier($0)) }
-            if let captures, progressive.shownAny, remaining.isEmpty {
-                trace?.mark("background screenshot end count=\(captures.count) (progressive)")
+            if progressive.shownAny, remaining.isEmpty {
+                trace?.mark("background screenshot end count=\(progressive.installed.count) (progressive)")
                 return
             }
-            // No SCK result, or some displays failed after others were already
-            // shown: fall back only for displays that are still missing.
             #if LOCAL_DEV
-            // SCK already retried missing displays with fresh content filters.
-            // An incomplete result must close the partial overlay session.
             let finalCaptures = captures ?? []
             #else
-            let finalCaptures = captures ?? ScreenCaptureManager.captureAllScreensImmediately(
-                context: captureContext,
-                timing: { label in trace?.mark(label) })
+            let finalCaptures: [ScreenCapture]
+            if let captures {
+                finalCaptures = captures
+            } else {
+                finalCaptures = await ScreenCaptureManager.captureAllScreensImmediately(
+                    context: captureContext, screens: remaining.map(\.screen), deadline: deadline,
+                    timing: { label in trace?.mark(label) })
+            }
             #endif
-            trace?.mark("background screenshot end count=\(finalCaptures.count)")
-            await MainActor.run {
-                guard let self = self, self.isCapturing,
-                      self.captureSessionID == sessionID else { return }
-                #if LOCAL_DEV
-                guard !finalCaptures.isEmpty else {
-                    self.pendingRestoreLastArea = false
-                    self.dismissOverlays(refocusPreviousApp: true)
+            guard !Task.isCancelled, self.isCapturing, self.captureSessionID == sessionID else { return }
+            let remainingScreens = Set(remaining.map(\.screen))
+            let matchingCaptures = finalCaptures.filter { remainingScreens.contains($0.screen) }
+            trace?.mark("background screenshot end count=\(progressive.installed.count + matchingCaptures.count)")
+            if matchingCaptures.isEmpty, progressive.shownAny {
+                self.discardUncapturedOverlays()
+                if let mouseScreen, remainingScreens.contains(mouseScreen),
+                   didApplyFullScreen || didApplyFullScreenRecord || self.pendingRestoreLastArea {
                     self.showFailureToast(L("Capture failed · try another region"))
-                    return
                 }
-                #endif
-                if progressive.shownAny {
-                    // Only displays this fallback actually captured. With none,
-                    // keep the overlays already shown: an empty install would
-                    // end the capture the user is working in.
-                    let fallback = finalCaptures.filter { capture in remaining.contains { $0.screen == capture.screen } }
-                    let covered = remaining.filter { controller in fallback.contains { $0.screen == controller.screen } }
-                    guard !covered.isEmpty else {
-                        trace?.mark("fallback covered none of the remaining displays")
-                        return
-                    }
-                    self.installAndShowOverlays(
-                        captures: fallback,
-                        controllers: covered,
-                        mouseScreen: mouseScreen,
-                        applyFullScreen: didApplyFullScreen,
-                        applyFullScreenRecord: didApplyFullScreenRecord,
-                        autoStartRecord: didApplyFullScreenRecordAutoStart,
-                        markInteractive: false)
-                    // Only overlays that are actually showing a capture may take focus.
-                    self.refocusOverlay(among: controllers,
-                                        installed: progressive.installed.union(covered.map { ObjectIdentifier($0) }))
-                    return
-                }
-                self.installAndShowOverlays(
-                    captures: finalCaptures,
-                    controllers: controllers,
-                    mouseScreen: mouseScreen,
-                    applyFullScreen: didApplyFullScreen,
-                    applyFullScreenRecord: didApplyFullScreenRecord,
-                    autoStartRecord: didApplyFullScreenRecordAutoStart)
+                return
+            }
+            if matchingCaptures.isEmpty, self.isReadyForScreenCapture {
+                let timedOut = DispatchTime.now() >= deadline
+                self.dismissOverlays(refocusPreviousApp: true)
+                self.showFailureToast(timedOut ? L("Screen capture timed out. Try again.") : L("Capture failed · try another region"))
+                return
+            }
+            self.installAndShowOverlays(
+                captures: matchingCaptures,
+                controllers: remaining,
+                mouseScreen: mouseScreen,
+                applyFullScreen: didApplyFullScreen,
+                applyFullScreenRecord: didApplyFullScreenRecord,
+                autoStartRecord: didApplyFullScreenRecordAutoStart,
+                markInteractive: !progressive.shownAny)
+            self.discardUncapturedOverlays()
+            if progressive.shownAny {
+                self.refocusOverlay(among: self.overlayControllers, installed: nil)
             }
         }
+    }
+
+    private func discardUncapturedOverlays() {
+        let uncaptured = overlayControllers.filter { $0.screenshotImage == nil }
+        overlayControllers.removeAll { $0.screenshotImage == nil }
+        for controller in uncaptured { controller.dismiss() }
     }
 
     /// Keeps keyboard focus on the overlay the user is working on while other
@@ -1770,10 +1761,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         let capturesByScreen = Dictionary(uniqueKeysWithValues: captures.map { ($0.screen, $0.image) })
 
         for controller in controllers {
-            if let image = capturesByScreen[controller.screen] {
-                measureCaptureTiming("set screenshot") {
-                    controller.setScreenshot(image)
-                }
+            guard let image = capturesByScreen[controller.screen] else { continue }
+            measureCaptureTiming("set screenshot") {
+                controller.setScreenshot(image)
             }
             measureCaptureTiming("show overlay") {
                 controller.showOverlay()
@@ -1793,12 +1783,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
         }
 
-        guard markInteractive else { return }
-        captureTimingTrace?.mark("overlays installed and shown — INTERACTIVE")
-        // Beacon: schedule periodic main-runloop marks so we can see if the
-        // runloop is alive between INTERACTIVE and the first user event.
-        // Fires every 50ms for 3 seconds, then auto-cancels.
-        if let trace = captureTimingTrace {
+        if markInteractive, let trace = captureTimingTrace {
+            trace.mark("overlays installed and shown — INTERACTIVE")
             let report = trace.report(finalLabel: "INTERACTIVE-checkpoint")
             os_log("=== TRACE @ INTERACTIVE ===\n%{public}@", log: timingLog, type: .info, report)
             startRunloopBeacon()
@@ -1829,26 +1815,29 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
 
     private func applyPendingRestoredSelectionIfNeeded() {
         guard pendingRestoreLastArea else { return }
-        pendingRestoreLastArea = false
-        restoreLastSelection(controllers: overlayControllers)
+        if restoreLastSelection(controllers: overlayControllers) {
+            pendingRestoreLastArea = false
+        }
     }
 
     /// Apply the stored last selection rect to the matching overlay controller.
-    private func restoreLastSelection(controllers: [OverlayWindowController]) {
+    @discardableResult
+    private func restoreLastSelection(controllers: [OverlayWindowController]) -> Bool {
         guard let rectStr = UserDefaults.standard.string(forKey: "lastSelectionRect"),
-              let screenStr = UserDefaults.standard.string(forKey: "lastSelectionScreenFrame") else { return }
+              let screenStr = UserDefaults.standard.string(forKey: "lastSelectionScreenFrame") else { return false }
         let savedRect = NSRectFromString(rectStr)
         let savedScreenFrame = NSRectFromString(screenStr)
-        guard savedRect.width > 1, savedRect.height > 1 else { return }
-        for controller in controllers where controller.screen.frame == savedScreenFrame {
+        guard savedRect.width > 1, savedRect.height > 1 else { return false }
+        for controller in controllers where controller.screenshotImage != nil && controller.screen.frame == savedScreenFrame {
             controller.applySelection(savedRect)
             // The install loop made the LAST overlay it showed the key window,
             // but keyboard handling (Cmd+C, F, Enter) is per-window and gated
             // on that window's own selection state — so key focus must follow
             // the overlay that received the restored selection (#281).
             controller.showOverlay()
-            break
+            return true
         }
+        return false
     }
 
     /// Returns the title of the frontmost window via CGWindowList (requires Screen Recording permission).
@@ -1901,13 +1890,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func dismissOverlays(refocusPreviousApp: Bool = true) {
+        activeCaptureTask?.cancel()
+        activeCaptureTask = nil
+        pendingRestoreLastArea = false
         captureTimingTrace?.mark("dismissOverlays entered refocus=\(refocusPreviousApp)")
-        autoreleasepool {
-            for controller in overlayControllers {
-                controller.dismiss()
-            }
-            overlayControllers.removeAll()
-        }
+        removeCaptureOverlays()
         captureTimingTrace?.mark("overlay controllers dismissed")
         isCapturing = false
         // Restore hidden thumbnails
@@ -1932,6 +1919,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             os_log("=== FINAL TRACE ===\n%{public}@", log: timingLog, type: .info, report)
             Self.appendTimingReport(report)
             captureTimingTrace = nil
+        }
+    }
+
+    private func removeCaptureOverlays() {
+        autoreleasepool {
+            for controller in overlayControllers { controller.dismiss() }
+            overlayControllers.removeAll()
         }
     }
 
@@ -1977,16 +1971,21 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     /// windows still on screen are unintended background clutter. When
     /// macshot itself is frontmost the user presumably wants to capture one
     /// of its own windows, so we leave everything alone.
-    private func stashBackgroundWindows() {
+    private func stashBackgroundWindows(hideOccluded: Bool) {
         clearBackgroundRestoreObservers()
         let macshotWasFrontmost = previousApp?.bundleIdentifier == Bundle.main.bundleIdentifier
         let additions = macshotWasFrontmost ? [] : NSApp.windows.filter {
             $0.isVisible && $0.styleMask.contains(.titled)
+                && (hideOccluded || ($0.isOnActiveSpace && $0.occlusionState.contains(.visible)))
         }
         // Keep windows hidden by the preceding capture until this one can
         // restore them. Clearing the list here loses those windows permanently.
         backgroundWindowRestoration.begin(adding: additions)
-        for window in additions { window.orderOut(nil) }
+        if !additions.isEmpty {
+            measureCaptureTiming("order out \(additions.count) background windows") {
+                for window in additions { window.orderOut(nil) }
+            }
+        }
         guard !stashedBackgroundWindows.isEmpty else { return }
         stashedWindowCloseObserver = NotificationCenter.default.addObserver(
             forName: NSWindow.willCloseNotification, object: nil, queue: .main) { [weak self] note in
@@ -3636,6 +3635,8 @@ extension AppDelegate: OverlayWindowControllerDelegate {
             return
         }
 
+        activeCaptureTask?.cancel()
+        discardUncapturedOverlays()
         scrollCaptureOverlayController = controller
 
         scrollCaptureCopyRequested = false
@@ -3766,8 +3767,13 @@ extension AppDelegate: OverlayWindowControllerDelegate {
             autoScrolling: autoScrolling)
     }
 
+    func overlayWillPresentSavePanel() {
+        stashBackgroundWindows(hideOccluded: true)
+    }
+
     func overlayDidBeginSelection(_ controller: OverlayWindowController) {
         captureTimingTrace?.mark("user began selection")
+        pendingRestoreLastArea = false
         // The user committed to one screen. Also drop the auto-translate flag on
         // the other overlays: this mode leaves overlays open, so a still-set flag
         // there would auto-translate again if the user later drew on that screen.
