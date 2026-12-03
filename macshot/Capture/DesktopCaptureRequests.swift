@@ -7,6 +7,9 @@ nonisolated final class DesktopCaptureRequests: Sendable {
         case desktopRectangle
         case shareableContent
         case filteredDisplay(CGDirectDisplayID)
+        case areaShareableContent
+        case areaSelection(CGDirectDisplayID)
+        case legacyAreaSelection
         case legacyDesktop
     }
 
@@ -35,10 +38,16 @@ nonisolated final class DesktopCaptureRequests: Sendable {
     private static let maximumRectangleWait: DispatchTimeInterval = .milliseconds(500)
     private static let firstDisplayBudget = 1_500
     private static let additionalDisplayBudget = 400
+    private static let maximumSelectionBudget = 2_300
+    private static let pendingRetryInterval = Duration.milliseconds(20)
 
     static func deadline(startedAt: DispatchTime, displayCount: Int) -> DispatchTime {
         let additionalDisplays = max(0, displayCount - 1)
         return startedAt + .milliseconds(firstDisplayBudget + additionalDisplays * additionalDisplayBudget)
+    }
+
+    static func selectionDeadline(displayCount: Int) -> DispatchTime {
+        min(deadline(startedAt: .now(), displayCount: displayCount), .now() + .milliseconds(maximumSelectionBudget))
     }
 
     static func rectangleDeadline(within deadline: DispatchTime) -> DispatchTime {
@@ -51,17 +60,26 @@ nonisolated final class DesktopCaptureRequests: Sendable {
     func run<Value: Sendable>(
         _ channel: Channel,
         until deadline: DispatchTime,
+        waitForPrevious: Bool = false,
         start: @escaping @Sendable (@escaping @Sendable (Value) -> Void) -> Void
     ) async -> Outcome<Value> {
-        guard !Task.isCancelled else { return .cancelled }
-        guard DispatchTime.now() < deadline else { return .timedOut }
         let id = UUID()
-        let acquired = pending.withLock { pending in
-            guard pending[channel] == nil else { return false }
-            pending[channel] = id
-            return true
+        while true {
+            guard !Task.isCancelled else { return .cancelled }
+            guard DispatchTime.now() < deadline else { return .timedOut }
+            let acquired = pending.withLock { pending in
+                guard pending[channel] == nil else { return false }
+                pending[channel] = id
+                return true
+            }
+            if acquired { break }
+            guard waitForPrevious else { return .alreadyPending }
+            do {
+                try await Task.sleep(for: Self.pendingRetryInterval)
+            } catch {
+                return .cancelled
+            }
         }
-        guard acquired else { return .alreadyPending }
 
         let request = Request<Value>()
         return await withTaskCancellationHandler {

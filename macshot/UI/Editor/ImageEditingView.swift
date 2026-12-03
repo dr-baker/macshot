@@ -130,9 +130,9 @@ class ImageEditingView: OverlayView, NSMenuItemValidation {
     override func shouldAllowSelectionResize() -> Bool { stitchCaptureBackdrop == nil && stitchDocument == nil && super.shouldAllowSelectionResize() }
     override func shouldAllowNewSelection() -> Bool { stitchCaptureBackdrop == nil && stitchDocument == nil && super.shouldAllowNewSelection() }
 
-    override func applySelection(_ rect: NSRect) {
+    override func applySelection(_ rect: NSRect, preparePixels: Bool = true) {
         guard isEditorMode || stitchCaptureBackdrop == nil else { return }
-        super.applySelection(rect)
+        super.applySelection(rect, preparePixels: preparePixels)
     }
 
     /// Document operations use local image points; overlay marks remain in screen points.

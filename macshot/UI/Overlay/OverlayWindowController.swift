@@ -153,6 +153,7 @@ class OverlayWindowController {
     /// capture sessions, so async work (OCR) only acts if the session that
     /// started it is still live.
     private var sessionGeneration = 0
+    private var warmPanelOriginalAlpha: CGFloat?
     /// Text + QR recognition for the OCR action. Calls back on any queue.
     var recognizeTextAndQRCodes: (CGImage, @escaping (OCRScanResult) -> Void) -> Void = { cgImage, completion in
         DispatchQueue.global(qos: .userInitiated).async {
@@ -165,6 +166,33 @@ class OverlayWindowController {
     private(set) var screen: NSScreen = NSScreen.main ?? NSScreen.screens.first ?? NSScreen()
     var screenshotImage: NSImage? { overlayView?.screenshotImage }
     var selectionRect: NSRect { overlayView?.selectionRect ?? .zero }
+    var displayID: CGDirectDisplayID? {
+        screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID
+    }
+
+    func areaTarget(for globalRect: CGRect) -> AreaCaptureTarget? {
+        guard let displayID else { return nil }
+        return AreaCaptureTarget(displayID: displayID, screenFrame: screen.frame,
+                                 scale: screen.backingScaleFactor, selection: globalRect)
+    }
+
+    func enableLiveSelection(_ prepare: @escaping (CGRect, @escaping () -> Void) -> Void) {
+        overlayView?.prepareCaptureSelection = { [weak self] rect, ready in
+            guard let self else { return }
+            guard let view = self.overlayView else { return }
+            self.overlayViewSelectionDidChange(view.selectionRect)
+            let target = rect == view.selectionRect ? rect.union(view.pixelSnappedSelectionRect) : rect
+            prepare(target, ready)
+        }
+    }
+
+    func endLiveSelection() {
+        overlayView?.prepareCaptureSelection = nil
+    }
+
+    func setAreaCaptureWaiting(_ waiting: Bool, showProgress: Bool = false) {
+        overlayView?.setAreaCaptureWaiting(waiting, showProgress: showProgress)
+    }
     var remoteSelectionRect: NSRect { overlayView?.remoteSelectionRect ?? .zero }
 
     // Session recording overrides (from toolbar popover, nil = use UserDefaults default)
@@ -364,21 +392,27 @@ class OverlayWindowController {
 
     /// Install the screenshot into the overlay's backing layer. Once set, the
     /// window becomes opaque (dark dim) and the overlay can render annotations.
-    private func installScreenshot(_ image: CGImage) {
+    private func installScreenshot(_ image: CGImage, fillsDisplay: Bool = true) {
         let nsImage = NSImage(cgImage: image, size: screen.frame.size)
+        overlayView?.hasPartialScreenshot = !fillsDisplay
         overlayView?.captureSourceImage = nsImage
         overlayView?.screenshotImage = nsImage
+        if hasSelection { overlayView?.rebindEffectSourcesToCanvas() }
         rootView?.setScreenshotPreviewImage(image)
-        overlayWindow?.isOpaque = true
-        overlayWindow?.backgroundColor = .black
+        overlayWindow?.isOpaque = fillsDisplay
+        overlayWindow?.backgroundColor = fillsDisplay ? .black : .clear
     }
 
     /// Show the overlay. Becomes key + first responder immediately. If a
     /// screenshot was pre-installed, it's visible on the first frame; otherwise
     /// the overlay is transparent (live desktop visible through it) and waits
     /// for setScreenshot() to install one.
-    func showOverlay() {
+    func showOverlay(makeKey: Bool = true) {
         guard let window = overlayWindow else { return }
+        if let alpha = warmPanelOriginalAlpha {
+            window.alphaValue = alpha
+            warmPanelOriginalAlpha = nil
+        }
         timingMark?("showOverlay begin appActive=\(NSApp.isActive)")
         // A real capture is being presented — enable mouse interaction.
         // (Idle/warmed panels are click-through; see setupWindow.)
@@ -387,10 +421,17 @@ class OverlayWindowController {
         timingMark?("after layoutSubtreeIfNeeded")
         overlayView?.displayIfNeeded()
         timingMark?("after displayIfNeeded")
-        window.makeKeyAndOrderFront(nil)
-        timingMark?("after makeKeyAndOrderFront isVisible=\(window.isVisible) isKey=\(window.isKeyWindow)")
+        if makeKey {
+            window.makeKeyAndOrderFront(nil)
+        } else {
+            window.orderFrontRegardless()
+        }
+        timingMark?("after order front isVisible=\(window.isVisible) isKey=\(window.isKeyWindow)")
         if let view = overlayView {
-            window.makeFirstResponder(view)
+            if makeKey { window.makeFirstResponder(view) }
+            if view.prepareCaptureSelection != nil {
+                view.primeLiveSelectionHover()
+            }
             if view.stitchStartingGuideProvider != nil {
                 view.updateStitchStartingHover(at: view.convert(window.mouseLocationOutsideOfEventStream, from: nil),
                                               modifiers: NSEvent.modifierFlags)
@@ -404,8 +445,8 @@ class OverlayWindowController {
     /// Install the captured screenshot after showOverlay() has already made the
     /// window key. The overlay was previously transparent; this is the moment
     /// it becomes screenshot-backed with the dim mask.
-    func setScreenshot(_ image: CGImage) {
-        installScreenshot(image)
+    func setScreenshot(_ image: CGImage, fillsDisplay: Bool = true) {
+        installScreenshot(image, fillsDisplay: fillsDisplay)
         if let view = overlayView {
             overlayWindow?.invalidateCursorRects(for: view)
         }
@@ -416,6 +457,8 @@ class OverlayWindowController {
         guard let state = overlayView?.state else { return false }
         return state != .idle
     }
+
+    var isKeyOverlay: Bool { overlayWindow?.isKeyWindow == true }
 
     func makeKey() {
         overlayWindow?.ignoresMouseEvents = false
@@ -432,10 +475,10 @@ class OverlayWindowController {
     /// hits the warm path. Pair with the overlay controller pool that keeps
     /// the panel alive across capture sessions.
     func warmPanel() {
-        guard let panel = overlayWindow else { return }
+        guard let panel = overlayWindow, warmPanelOriginalAlpha == nil else { return }
         // Use a barely-visible alpha so WindowServer doesn't optimize the
         // window away as a transparent no-op. Restore after we order out.
-        let savedAlpha = panel.alphaValue
+        warmPanelOriginalAlpha = panel.alphaValue
         // Keep the warm panel click-through. Even if the deferred orderOut
         // below is stranded (e.g. across a sleep/wake or display reconfigure),
         // an invisible click-through window can't lock out input (issue #231).
@@ -445,17 +488,18 @@ class OverlayWindowController {
         rootView?.layoutSubtreeIfNeeded()
         overlayView?.displayIfNeeded()
         CATransaction.flush()
-        DispatchQueue.main.async { [weak panel] in
-            guard let panel else { return }
+        DispatchQueue.main.async { [weak self, weak panel] in
+            guard let self, let panel, let alpha = self.warmPanelOriginalAlpha else { return }
+            self.warmPanelOriginalAlpha = nil
             panel.orderOut(nil)
-            panel.alphaValue = savedAlpha
+            panel.alphaValue = alpha
             panel.ignoresMouseEvents = true
         }
     }
 
-    func applySelection(_ rect: NSRect) {
+    func applySelection(_ rect: NSRect, preparePixels: Bool = true) {
         guard overlayView?.stitchCaptureBackdrop == nil else { return }
-        overlayView?.applySelection(rect)
+        overlayView?.applySelection(rect, preparePixels: preparePixels)
     }
 
     func clearSelection() {
@@ -717,6 +761,7 @@ class OverlayWindowController {
     /// Edited Stitch pixels already contain the whole original selection.
     /// Recapturing its screen contributions would restore removed content.
     static func captureRegion(in view: ImageEditingView, crossScreenImage: () -> NSImage?) -> NSImage? {
+        guard !view.isWaitingForSelectionPixels else { return nil }
         if view.stitchCaptureBackdrop != nil { return view.captureSelectedRegion() }
         return crossScreenImage() ?? view.captureSelectedRegion()
     }
