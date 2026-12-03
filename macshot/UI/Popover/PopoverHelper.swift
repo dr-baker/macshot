@@ -158,6 +158,13 @@ enum PopoverHelper {
         installOutsideClickMonitors()
     }
 
+    static var captureWindowIDs: [CGWindowID] {
+        guard let window = activePopover?.contentViewController?.view.window,
+              window.isVisible, !(window is OverlayWindow),
+              let id = CGWindowID(exactly: window.windowNumber) else { return [] }
+        return [id]
+    }
+
     /// Time the most recent popover was dismissed — used to implement
     /// click-the-anchor-to-toggle-closed (the outside click auto-dismisses a
     /// semitransient popover before the button handler runs, so the handler

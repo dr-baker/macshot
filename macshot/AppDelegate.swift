@@ -240,6 +240,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     private var statusBarMenu: NSMenu?
     private var captureSessionID: UInt = 0
     private var activeCaptureTask: Task<Void, Never>?
+    private var liveAreaSession: LiveAreaCaptureSession?
     private var captureTimingTrace: CaptureTimingTrace?
     /// Launch Services can deliver file/URL open requests before
     /// `applicationDidFinishLaunching`. Defer them until launch setup and the
@@ -465,7 +466,6 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         // New screen showed up between prewarms — create on demand.
         let controller = OverlayWindowController(screen: screen)
         overlayControllerPool[ObjectIdentifier(screen)] = controller
-        controller.warmPanel()
         return controller
     }
 
@@ -475,6 +475,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     @objc private func screenParametersDidChange() {
+        if liveAreaSession != nil { dismissOverlays() }
         guard !isCapturing, recordingEngine == nil else { return }
         refreshCapturePathAfterSystemChange()
     }
@@ -1614,6 +1615,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
         overlayControllers.append(contentsOf: controllers)
 
+        let restoresKnownArea = pendingRestoreLastArea && lastSelection.map { stored in
+            screens.contains { $0.frame == stored.screenFrame }
+        } == true
+        let selectsStillImage = !pendingRecordMode && !pendingFullScreen
+            && !pendingFullScreenRecord && !pendingScrollCaptureMode && !restoresKnownArea
         pendingRecordMode = false
         let didApplyFullScreenRecord = pendingFullScreenRecord
         let didApplyFullScreenRecordAutoStart = pendingFullScreenRecordAutoStart
@@ -1626,6 +1632,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         pendingScrollCaptureMode = false
         pendingFullScreen = false
         pendingFullScreenRecord = false
+
+        if selectsStillImage, let primary = screens.first,
+           startLiveAreaCapture(controllers: controllers, mouseScreen: mouseScreen,
+                                primaryTop: primary.frame.maxY, deadline: deadline) {
+            return
+        }
 
         let progressive = ProgressiveOverlayState()
         activeCaptureTask = Task { [weak self] in
@@ -1717,6 +1729,33 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
         }
     }
 
+    private func startLiveAreaCapture(
+        controllers: [OverlayWindowController], mouseScreen: NSScreen?, primaryTop: CGFloat,
+        deadline: DispatchTime
+    ) -> Bool {
+        let trace = captureTimingTrace
+        guard let session = LiveAreaCaptureSession(
+            controllers: controllers, priorityScreen: mouseScreen, primaryTop: primaryTop,
+            timing: { trace?.mark($0) }, onFailure: { [weak self] in self?.areaCaptureFailed(timedOut: $0) }
+        ) else { return false }
+        liveAreaSession = session
+        session.show(deadline: deadline)
+        trace?.mark("live area selector presented")
+        markCaptureInteractive()
+        applyPendingRestoredSelectionIfNeeded()
+        return true
+    }
+
+    private func areaCaptureFailed(timedOut: Bool) {
+        captureTimingTrace?.mark("area selection capture failed")
+        dismissOverlays()
+        if !isReadyForScreenCapture {
+            showOnboarding()
+        } else {
+            showFailureToast(timedOut ? L("Screen capture timed out. Try again.") : L("Capture failed · try another region"))
+        }
+    }
+
     private func discardUncapturedOverlays() {
         let uncaptured = overlayControllers.filter { $0.screenshotImage == nil }
         overlayControllers.removeAll { $0.screenshotImage == nil }
@@ -1783,13 +1822,16 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
             }
         }
 
-        if markInteractive, let trace = captureTimingTrace {
-            trace.mark("overlays installed and shown — INTERACTIVE")
-            let report = trace.report(finalLabel: "INTERACTIVE-checkpoint")
-            os_log("=== TRACE @ INTERACTIVE ===\n%{public}@", log: timingLog, type: .info, report)
-            startRunloopBeacon()
-        }
+        if markInteractive { markCaptureInteractive() }
         applyPendingRestoredSelectionIfNeeded()
+    }
+
+    private func markCaptureInteractive() {
+        guard let trace = captureTimingTrace else { return }
+        trace.mark("overlays installed and shown — INTERACTIVE")
+        let report = trace.report(finalLabel: "INTERACTIVE-checkpoint")
+        os_log("=== TRACE @ INTERACTIVE ===\n%{public}@", log: timingLog, type: .info, report)
+        startRunloopBeacon()
     }
 
     private var runloopBeaconTimer: Timer?
@@ -1823,21 +1865,24 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     /// Apply the stored last selection rect to the matching overlay controller.
     @discardableResult
     private func restoreLastSelection(controllers: [OverlayWindowController]) -> Bool {
-        guard let rectStr = UserDefaults.standard.string(forKey: "lastSelectionRect"),
-              let screenStr = UserDefaults.standard.string(forKey: "lastSelectionScreenFrame") else { return false }
-        let savedRect = NSRectFromString(rectStr)
-        let savedScreenFrame = NSRectFromString(screenStr)
-        guard savedRect.width > 1, savedRect.height > 1 else { return false }
-        for controller in controllers where controller.screenshotImage != nil && controller.screen.frame == savedScreenFrame {
-            controller.applySelection(savedRect)
-            // The install loop made the LAST overlay it showed the key window,
-            // but keyboard handling (Cmd+C, F, Enter) is per-window and gated
-            // on that window's own selection state — so key focus must follow
-            // the overlay that received the restored selection (#281).
-            controller.showOverlay()
+        guard let saved = lastSelection else { return false }
+        for controller in controllers where controller.screen.frame == saved.screenFrame
+            && (controller.screenshotImage != nil || liveAreaSession != nil) {
+            // Focus the saved display before applying the selection. OCR and
+            // Quick Capture can finish the session from applySelection.
+            controller.makeKey()
+            controller.applySelection(saved.rect)
             return true
         }
         return false
+    }
+
+    private var lastSelection: (rect: NSRect, screenFrame: NSRect)? {
+        guard let rectString = UserDefaults.standard.string(forKey: "lastSelectionRect"),
+              let frameString = UserDefaults.standard.string(forKey: "lastSelectionScreenFrame") else { return nil }
+        let rect = NSRectFromString(rectString)
+        guard rect.width > 1, rect.height > 1 else { return nil }
+        return (rect, NSRectFromString(frameString))
     }
 
     /// Returns the title of the frontmost window via CGWindowList (requires Screen Recording permission).
@@ -1890,6 +1935,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, SPUUpdaterDelegate {
     }
 
     private func dismissOverlays(refocusPreviousApp: Bool = true) {
+        liveAreaSession?.cancel()
+        liveAreaSession = nil
         activeCaptureTask?.cancel()
         activeCaptureTask = nil
         pendingRestoreLastArea = false
@@ -3636,6 +3683,9 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         }
 
         activeCaptureTask?.cancel()
+        liveAreaSession?.cancel()
+        liveAreaSession = nil
+        for overlay in overlayControllers { overlay.endLiveSelection() }
         discardUncapturedOverlays()
         scrollCaptureOverlayController = controller
 
@@ -3804,7 +3854,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         let primaryLocal = NSRect(x: globalRect.origin.x - primaryOrigin.x,
                                   y: globalRect.origin.y - primaryOrigin.y,
                                   width: globalRect.width, height: globalRect.height)
-        primary.applySelection(primaryLocal)
+        primary.applySelection(primaryLocal, preparePixels: false)
 
         // Update other secondary screens (not the caller — it manages its own remoteSelectionRect during drag)
         for other in overlayControllers where other !== controller && other !== primary {

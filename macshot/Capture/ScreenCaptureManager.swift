@@ -97,12 +97,12 @@ class ScreenCaptureManager {
     /// activates. This preserves transient UI such as menu extras, app menus,
     /// Raycast/Spotlight-style panels, and other windows that disappear as soon
     /// as focus changes.
-    static func makeImmediateCaptureContext(screens: [NSScreen]) -> ImmediateCaptureContext {
+    static func makeImmediateCaptureContext(screens: [NSScreen], cursorOverride: NSCursor? = nil) -> ImmediateCaptureContext {
         let mouseLocation = NSEvent.mouseLocation
         let includeCursor = UserDefaults.standard.bool(forKey: "captureCursor")
         let cursor: CursorCapture?
         if includeCursor {
-            let current = NSCursor.current
+            let current = cursorOverride ?? NSCursor.current
             let image = current.image
             if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
                 cursor = CursorCapture(image: cgImage, size: image.size, hotSpot: current.hotSpot)
@@ -569,7 +569,7 @@ class ScreenCaptureManager {
         return context.makeImage() ?? image
     }
 
-    nonisolated private static func imageByDrawingCursor(
+    nonisolated static func imageByDrawingCursor(
         _ cursor: CursorCapture, onto image: CGImage, screenFrame: CGRect, mouseLocation: NSPoint
     ) -> CGImage {
         guard screenFrame.contains(mouseLocation) else { return image }

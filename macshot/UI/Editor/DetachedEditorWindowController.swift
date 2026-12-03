@@ -653,6 +653,8 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        addCaptureHandler?.dismissOverlays()
+        addCaptureHandler = nil
         NotificationCenter.default.removeObserver(self)
         stitchController?.suspend()
         stitchController = nil
@@ -970,51 +972,49 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
     func overlayViewDidChangeSnapMode() {}  // Not applicable in editor mode
 
     func overlayViewDidRequestAddCapture() {
-        guard let editorWindow = window else { return }
+        guard addCaptureHandler == nil, let editorWindow = window else { return }
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return }
+        let pointer = NSEvent.mouseLocation
         overlayView?.handleToolbarAction(.tool(.stitch))
 
-        // Hide editor window while capturing
-        editorWindow.orderOut(nil)
-
-        ScreenCaptureManager.captureAllScreens { [weak self] captures in
-            guard let self = self else { return }
-            guard !captures.isEmpty else {
-                editorWindow.makeKeyAndOrderFront(nil)
-                return
-            }
-
-            let handler = AddCaptureOverlayHandler()
-            handler.onCapture = { [weak self] image in
-                guard let self = self else { return }
-                self.addCapturedImage(image)
-                self.addCaptureHandler = nil
-            }
-            handler.onCancel = { [weak self] in
-                self?.window?.makeKeyAndOrderFront(nil)
-                NSApp.activate(ignoringOtherApps: true)
-                self?.addCaptureHandler = nil
-            }
-            self.addCaptureHandler = handler
-
-            NSApp.activate(ignoringOtherApps: true)
-            for capture in captures {
-                let controller = OverlayWindowController(capture: capture)
-                controller.overlayDelegate = handler
-                controller.setAutoConfirmMode()  // no toolbars, auto-confirm on selection
-                if let document = self.overlayView?.stitchDocument {
-                    // Add Capture owns fresh display pixels; choose the equivalent
-                    // source-pixel size on each display before appending the image.
-                    let scale = CGFloat(capture.image.width) / capture.screen.frame.width
-                    controller.setStitchSizeRecommendations(referencePixelsPerPoint: scale) { _, available in
-                        StitchSelectionRecommendations.recommendations(frames: document.pieces.map(\.frame),
-                            maximumSize: CGSize(width: available.width * scale, height: available.height * scale))
-                            .scaled(by: 1 / scale)
-                    }
-                }
-                controller.showOverlay()
-                handler.overlayControllers.append(controller)
-            }
+        let handler = AddCaptureOverlayHandler()
+        handler.onCapture = { [weak self] image in
+            self?.addCapturedImage(image)
+            self?.addCaptureHandler = nil
         }
+        handler.onCancel = { [weak self] in
+            self?.window?.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            self?.addCaptureHandler = nil
+        }
+        let document = overlayView?.stitchDocument
+        handler.overlayControllers = screens.map { screen in
+            let controller = OverlayWindowController(screen: screen)
+            controller.overlayDelegate = handler
+            controller.setAutoConfirmMode()
+            if let document {
+                // Select the equivalent source-pixel size before appending.
+                let scale = screen.backingScaleFactor
+                controller.setStitchSizeRecommendations(referencePixelsPerPoint: scale) { _, available in
+                    StitchSelectionRecommendations.recommendations(frames: document.pieces.map(\.frame),
+                        maximumSize: CGSize(width: available.width * scale, height: available.height * scale))
+                        .scaled(by: 1 / scale)
+                }
+            }
+            return controller
+        }
+        let editorID = CGWindowID(exactly: editorWindow.windowNumber)
+        guard let session = LiveAreaCaptureSession(
+            controllers: handler.overlayControllers, priorityScreen: screens.first { $0.frame.contains(pointer) },
+            primaryTop: primary.frame.maxY, additionallyExcluding: editorID.map { [$0] } ?? [],
+            onFailure: { [weak handler] timedOut in handler?.captureFailed(timedOut: timedOut) }
+        ) else { return }
+        handler.liveCapture = session
+        addCaptureHandler = handler
+        editorWindow.orderOut(nil)
+        handler.observeDisplayChanges()
+        session.show(deadline: DesktopCaptureRequests.deadline(startedAt: .now(), displayCount: screens.count))
     }
 
     private func addCapturedImage(_ image: NSImage) {
@@ -1055,10 +1055,34 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
 private class AddCaptureOverlayHandler: NSObject, OverlayWindowControllerDelegate {
 
     var overlayControllers: [OverlayWindowController] = []
+    var liveCapture: LiveAreaCaptureSession?
     var onCapture: ((NSImage) -> Void)?
     var onCancel: (() -> Void)?
 
-    private func dismissOverlays() {
+    func observeDisplayChanges() {
+        NotificationCenter.default.addObserver(self, selector: #selector(desktopChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(desktopChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+    }
+
+    @objc private func desktopChanged() {
+        dismissOverlays()
+        onCancel?()
+    }
+
+    func captureFailed(timedOut: Bool) {
+        dismissOverlays()
+        onCancel?()
+        (NSApp.delegate as? AppDelegate)?.showFailureToast(
+            timedOut ? L("Screen capture timed out. Try again.") : L("Capture failed · try another region"))
+    }
+
+    func dismissOverlays() {
+        NotificationCenter.default.removeObserver(self)
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        liveCapture?.cancel()
+        liveCapture = nil
         for controller in overlayControllers {
             controller.dismiss()
         }

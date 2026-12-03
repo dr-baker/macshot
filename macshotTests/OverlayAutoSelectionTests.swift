@@ -139,6 +139,100 @@ final class OverlayAutoSelectionTests: XCTestCase {
         }
     }
 
+    func testDragWorksBeforePixelsAndOCRWaitsForTheSelection() {
+        withDefaults(snapOff) {
+            let (view, delegate) = makeOverlay()
+            view.screenshotImage = nil
+            view.autoOCRMode = true
+            var finish: (() -> Void)?
+            view.prepareCaptureSelection = { rect, ready in
+                XCTAssertEqual(rect, NSRect(x: 20, y: 20, width: 180, height: 130))
+                view.setAreaCaptureWaiting(true, showProgress: true)
+                finish = ready
+            }
+            view.mouseDown(with: mouseEvent(.leftMouseDown, at: NSPoint(x: 20, y: 20)))
+            view.mouseDragged(with: mouseEvent(.leftMouseDragged, at: NSPoint(x: 200, y: 150)))
+            XCTAssertEqual(view.state, .selecting)
+            XCTAssertNil(finish)
+            view.mouseUp(with: mouseEvent(.leftMouseUp, at: NSPoint(x: 200, y: 150)))
+            XCTAssertEqual(delegate.ocrRequests, 0)
+            XCTAssertNil(view.captureSelectedRegionRaw())
+            XCTAssertFalse(view.showToolbars)
+
+            view.screenshotImage = ImageProbe.quadrantImage(width: 400, height: 300)
+            view.setAreaCaptureWaiting(false, showProgress: false)
+            finish?()
+            XCTAssertEqual(delegate.ocrRequests, 1)
+            view.reset()
+        }
+    }
+
+    func testCopyDuringRegionRequestRunsOnceWhenPixelsArrive() {
+        withDefaults(["openEditorAfterSelection": false, "captureSnapMode": OverlayView.SnapMode.off.rawValue]) {
+            let (view, delegate) = makeOverlay()
+            var finish: (() -> Void)?
+            view.prepareCaptureSelection = { _, ready in
+                view.setAreaCaptureWaiting(true, showProgress: true)
+                finish = ready
+            }
+            view.applySelection(NSRect(x: 20, y: 20, width: 180, height: 130))
+            let copy = TestKeyEvent.keyDown(characters: "c", keyCode: TestKeyEvent.Code.c, modifiers: .command)
+            XCTAssertTrue(view.performKeyEquivalent(with: copy))
+            XCTAssertTrue(view.performKeyEquivalent(with: copy))
+            XCTAssertEqual(delegate.confirms, 0)
+
+            view.setAreaCaptureWaiting(false, showProgress: false)
+            finish?()
+            drainMainQueue()
+            XCTAssertEqual(delegate.confirms, 1)
+            view.reset()
+        }
+    }
+
+    func testReturnDuringRegionRequestRunsQuickSaveInsteadOfCopy() {
+        let (view, delegate) = makeOverlay()
+        var finish: (() -> Void)?
+        view.prepareCaptureSelection = { _, ready in
+            view.setAreaCaptureWaiting(true, showProgress: true)
+            finish = ready
+        }
+        view.applySelection(NSRect(x: 20, y: 20, width: 180, height: 130))
+        view.keyDown(with: TestKeyEvent.keyDown(characters: "\r", keyCode: TestKeyEvent.Code.returnKey))
+        XCTAssertEqual(delegate.quickSaveRequests, 0)
+        view.setAreaCaptureWaiting(false, showProgress: false)
+        finish?()
+        drainMainQueue()
+        XCTAssertEqual(delegate.quickSaveRequests, 1)
+        XCTAssertEqual(delegate.confirms, 0)
+    }
+
+    func testTypedResizeRequestsPixelsForTheNewSize() {
+        let (view, _) = makeOverlay()
+        var regions: [CGRect] = []
+        view.prepareCaptureSelection = { rect, ready in
+            regions.append(rect)
+            ready()
+        }
+        view.applySelection(NSRect(x: 40, y: 40, width: 30, height: 30))
+        view.applyLockedAspect(nil)
+        XCTAssertTrue(view.applyPixelSize(w: 180, h: 120))
+        XCTAssertEqual(regions.count, 2)
+        XCTAssertEqual(regions.last, view.selectionRect)
+    }
+
+    func testResetRejectsLateAreaCompletion() {
+        let (view, delegate) = makeOverlay()
+        var finish: (() -> Void)?
+        view.autoQuickSaveMode = true
+        view.prepareCaptureSelection = { _, ready in finish = ready }
+        view.applySelection(NSRect(x: 30, y: 40, width: 120, height: 80))
+        XCTAssertNotNil(finish)
+        view.reset()
+        view.applySelection(NSRect(x: 30, y: 40, width: 120, height: 80))
+        finish?()
+        XCTAssertEqual(delegate.quickSaveRequests, 0)
+    }
+
     // MARK: - While OCR runs
 
     private func recognizingOverlay() -> (OverlayView, RecordingOverlayDelegate) {
