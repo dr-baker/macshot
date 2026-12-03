@@ -989,6 +989,7 @@
 "Drag to capture · hold Space to navigate" = "Drag to capture · hold Space to navigate";
 "Navigate the page · release Space to select" = "Navigate the page · release Space to select";
 "Capture failed · try another region" = "Capture failed · try another region";
+"Screen capture timed out. Try again." = "화면 캡처 시간이 초과되었습니다. 다시 시도하세요.";
 "Capture removed" = "Capture removed";
 
 // Stitch capture dimension guides

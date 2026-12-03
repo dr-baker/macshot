@@ -991,6 +991,7 @@
 "Drag to capture · hold Space to navigate" = "Drag to capture · hold Space to navigate";
 "Navigate the page · release Space to select" = "Navigate the page · release Space to select";
 "Capture failed · try another region" = "Capture failed · try another region";
+"Screen capture timed out. Try again." = "திரைப் படமெடுப்பதற்கான நேரம் முடிந்துவிட்டது. மீண்டும் முயலுங்கள்.";
 "Capture removed" = "Capture removed";
 
 // Stitch capture dimension guides

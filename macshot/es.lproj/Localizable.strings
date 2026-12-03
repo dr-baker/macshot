@@ -989,6 +989,7 @@
 "Drag to capture · hold Space to navigate" = "Arrastra para capturar · mantén Espacio para navegar";
 "Navigate the page · release Space to select" = "Navega por la página · suelta Espacio para seleccionar";
 "Capture failed · try another region" = "La captura falló · prueba otra región";
+"Screen capture timed out. Try again." = "Se agotó el tiempo de espera para capturar la pantalla. Inténtalo de nuevo.";
 "Capture removed" = "Captura eliminada";
 
 // Stitch capture dimension guides

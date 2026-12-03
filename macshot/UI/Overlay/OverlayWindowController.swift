@@ -78,6 +78,7 @@ protocol OverlayWindowControllerDelegate: AnyObject {
     func overlayDidRequestToggleAutoScroll(_ controller: OverlayWindowController)
     func overlayDidRequestAccessibilityPermission(_ controller: OverlayWindowController)
     func overlayDidRequestInputMonitoringPermission(_ controller: OverlayWindowController)
+    func overlayWillPresentSavePanel()
     func overlayDidBeginSelection(_ controller: OverlayWindowController)
     func overlayDidChangeSelection(_ controller: OverlayWindowController, globalRect: NSRect)
     func overlayDidRemoteResizeSelection(_ controller: OverlayWindowController, globalRect: NSRect)
@@ -88,6 +89,7 @@ protocol OverlayWindowControllerDelegate: AnyObject {
 }
 
 extension OverlayWindowControllerDelegate {
+    func overlayWillPresentSavePanel() {}
     func overlayDidRequestRestoreLastSelection(_ controller: OverlayWindowController) {}
     func overlayDidRequestCopyScrollCapture(_ controller: OverlayWindowController) {
         overlayDidRequestStopScrollCapture(controller)
@@ -650,8 +652,10 @@ class OverlayWindowController {
         overlayWindow?.backgroundColor = .clear
         // Return to the idle click-through invariant before ordering out.
         overlayWindow?.ignoresMouseEvents = true
-        overlayWindow?.orderOut(nil)
-        NSCursor.arrow.set()
+        if let overlayWindow, overlayWindow.isVisible {
+            overlayWindow.orderOut(nil)
+            NSCursor.arrow.set()
+        }
         // Note: overlayDelegate is intentionally NOT cleared here; the
         // controller-pool owner re-assigns it before each session.
         // overlayWindow/rootView/overlayView remain alive for the next session.
@@ -1258,6 +1262,7 @@ extension OverlayWindowController: OverlayViewDelegate {
         let annotationData = currentAnnotationDataForHistory()
         let generation = stitchSessionGeneration
 
+        overlayDelegate?.overlayWillPresentSavePanel()
         ImageSaveService.showSavePanel(
             for: image,
             windowTitle: capturedWindowTitle,
