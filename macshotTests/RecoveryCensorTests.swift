@@ -96,6 +96,33 @@ final class RecoveryCensorTests: XCTestCase {
         }
     }
 
+    func testCrossScreenShapesRenderAboveCensors() throws {
+        let selection = CGRect(x: -64, y: 300, width: 128, height: 64)
+        let source = try fixture(selection.size, scale: 2)
+        let view = EditorView()
+        view.screenshotImage = source
+        view.applySelection(selection)
+        let shape = Annotation(tool: .filledRectangle, startPoint: CGPoint(x: -10, y: 320),
+                               endPoint: CGPoint(x: 10, y: 340), color: .blue, strokeWidth: 0)
+        let censor = mark(selection.insetBy(dx: 6, dy: 6), mode: .solid, source: nil, bounds: selection)
+        view.annotations = [shape, censor]
+        let result = try bytes(XCTUnwrap(OverlayWindowController.captureRegion(in: view) { source }))
+        XCTAssertEqual(result, try bytes(XCTUnwrap(view.captureSelectedRegion())))
+        let center = 4 * (64 * 256 + 128)
+        XCTAssertEqual(Array(result[center ..< center + 4]), [0, 0, 255, 255])
+        XCTAssertEqual(Array(result[center + 160 ..< center + 164]), [255, 0, 0, 255])
+    }
+
+    func testNarrowScrollMarksCanBakeBeyondSixteenThousandPoints() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 24, height: 16_393)
+        let source = try fixture(bounds.size, scale: 1)
+        for mode in [CensorMode.pixelate, .blur, .erase] {
+            let rect = bounds.insetBy(dx: 4, dy: 4)
+            let effect = mark(rect, mode: mode, source: source, bounds: bounds)
+            XCTAssertEqual(effect.bakedBlurNSImage?.size, rect.size, "Failed to bake \(mode)")
+        }
+    }
+
     func testFailedOrTransparentBakeCoversEveryTouchedPixel() throws {
         let bounds = CGRect(x: 0, y: 0, width: 64, height: 32)
         for scale in [1, 2] {
