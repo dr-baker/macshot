@@ -2320,7 +2320,7 @@ class OverlayView: NSView {
                     annotation.draw(in: context)
                 }
             }
-            currentAnnotation?.draw(in: context)
+            currentAnnotation?.draw(in: context, isCensorPreview: true)
             autoMeasurePreview?.draw(in: context)
             context.restoreGraphicsState()
 
@@ -2420,7 +2420,7 @@ class OverlayView: NSView {
                 if currentAnnotation != nil || autoMeasurePreview != nil {
                     context.saveGraphicsState()
                     applyCanvasTransform(to: context)
-                    currentAnnotation?.draw(in: context)
+                    currentAnnotation?.draw(in: context, isCensorPreview: true)
                     autoMeasurePreview?.draw(in: context)
                     context.restoreGraphicsState()
                 }
@@ -2495,7 +2495,7 @@ class OverlayView: NSView {
                 for annotation in annotations where annotation.tool == .pixelate { annotation.draw(in: context) }
                 Annotation.drawHighlightDim(for: annotations, extra: currentAnnotation, in: highlightDimBounds)
                 for annotation in annotations where annotation.tool != .pixelate { annotation.draw(in: context) }
-                currentAnnotation?.draw(in: context)
+                currentAnnotation?.draw(in: context, isCensorPreview: true)
                 context.restoreGraphicsState()
 
                 // Re-draw overlays on top of effects preview
@@ -3801,7 +3801,7 @@ class OverlayView: NSView {
             for annotation in annotations where annotation.tool != .pixelate {
                 annotation.draw(in: context)
             }
-            currentAnnotation?.draw(in: context)
+            currentAnnotation?.draw(in: context, isCensorPreview: true)
             if dx != 0 || dy != 0 {
                 context.cgContext.translateBy(x: -dx, y: -dy)
             }
@@ -3886,7 +3886,7 @@ class OverlayView: NSView {
             for annotation in annotations where annotation.tool != .pixelate {
                 annotation.draw(in: context)
             }
-            currentAnnotation?.draw(in: context)
+            currentAnnotation?.draw(in: context, isCensorPreview: true)
             if dx != 0 || dy != 0 {
                 context.cgContext.translateBy(x: -dx, y: -dy)
             }
@@ -3916,7 +3916,7 @@ class OverlayView: NSView {
             for annotation in annotations where annotation.tool != .pixelate {
                 annotation.draw(in: context)
             }
-            currentAnnotation?.draw(in: context)
+            currentAnnotation?.draw(in: context, isCensorPreview: true)
             if dx != 0 || dy != 0 {
                 context.cgContext.translateBy(x: -dx, y: -dy)
             }
@@ -11034,13 +11034,14 @@ class OverlayView: NSView {
     /// picks the highest backing scale of any connected display.  This
     /// prevents interpolation-upscaling when a 1x external monitor is
     /// captured while a Retina display is also connected.
+    static func pixelScale(of image: NSImage?) -> CGFloat? {
+        guard let image, image.size.width > 0,
+              let pixels = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        return CGFloat(pixels.width) / image.size.width
+    }
+
     private var captureRenderScale: CGFloat {
-        if let screenshot = captureSourceImage ?? screenshotImage,
-            let cg = screenshot.cgImage(forProposedRect: nil, context: nil, hints: nil)
-        {
-            return CGFloat(cg.width) / screenshot.size.width
-        }
-        return window?.backingScaleFactor ?? 2.0
+        Self.pixelScale(of: captureSourceImage ?? screenshotImage) ?? window?.backingScaleFactor ?? 2
     }
 
     /// The selection snapped to pixel boundaries — exactly the region
@@ -11060,6 +11061,47 @@ class OverlayView: NSView {
             width: round(rect.width * scale) / scale,
             height: round(rect.height * scale) / scale
         )
+    }
+
+    func flattenCrossScreenSelection(_ stitched: NSImage) -> NSImage? {
+        guard !annotations.isEmpty else { return stitched }
+
+        // The cross-screen compositor supplies raw pixels. Flatten the marks
+        // now, before a copy or save resets the overlay.
+        let rect = selectionRect
+        guard rect.width > 0, rect.height > 0,
+              let pixels = stitched.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let cg = CGContext(data: nil, width: pixels.width, height: pixels.height,
+                  bitsPerComponent: 8, bytesPerRow: 0,
+                  space: pixels.colorSpace ?? CGColorSpace(name: CGColorSpace.sRGB)!,
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        cg.draw(pixels, in: CGRect(x: 0, y: 0, width: pixels.width, height: pixels.height))
+        // The compositor truncates pixel dimensions after scaling. Inferring
+        // scale from the resulting image shifts marks on fractional selections.
+        let scale = Self.pixelScale(of: screenshotImage) ?? window?.backingScaleFactor ?? 2
+        cg.interpolationQuality = .none
+        cg.scaleBy(x: scale, y: scale)
+        cg.translateBy(x: -rect.minX, y: -rect.minY)
+        let context = NSGraphicsContext(cgContext: cg, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = context
+        drawSelectionAnnotations(in: context)
+        guard let result = cg.makeImage() else { return nil }
+        return NSImage(cgImage: result, size: rect.size)
+    }
+
+    private func drawSelectionAnnotations(in nsContext: NSGraphicsContext) {
+        // Match the live draw order: censor effects first, then the spotlight
+        // dim (union of highlight rects), then the regular shape annotations
+        // on top — so the exported image matches what's on screen.
+        for annotation in annotations where annotation.tool == .pixelate {
+            annotation.draw(in: nsContext)
+        }
+        Annotation.drawHighlightDim(for: annotations, in: highlightDimBounds)
+        for annotation in annotations where annotation.tool != .pixelate {
+            annotation.draw(in: nsContext)
+        }
     }
 
     private func renderSelectedRegion(includeAnnotations: Bool) -> NSImage? {
@@ -11153,16 +11195,7 @@ class OverlayView: NSView {
         source.draw(in: captureDrawRect, from: .zero, operation: .copy, fraction: 1.0)
 
         if includeAnnotations {
-            // Match the live draw order: censor effects first, then the spotlight
-            // dim (union of highlight rects), then the regular shape annotations
-            // on top — so the exported image matches what's on screen.
-            for annotation in annotations where annotation.tool == .pixelate {
-                annotation.draw(in: nsContext)
-            }
-            Annotation.drawHighlightDim(for: annotations, in: highlightDimBounds)
-            for annotation in annotations where annotation.tool != .pixelate {
-                annotation.draw(in: nsContext)
-            }
+            drawSelectionAnnotations(in: nsContext)
         }
 
         NSGraphicsContext.restoreGraphicsState()

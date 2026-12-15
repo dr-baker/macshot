@@ -2992,13 +2992,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                                 width: primarySelRect.width, height: primarySelRect.height)
 
         // Determine scale from primary screen
-        let scale: CGFloat
-        if let screenshot = primary.screenshotImage,
-           let cg = screenshot.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            scale = CGFloat(cg.width) / screenshot.size.width
-        } else {
-            scale = primary.screen.backingScaleFactor
-        }
+        let scale = OverlayView.pixelScale(of: primary.screenshotImage) ?? primary.screen.backingScaleFactor
 
         let pixelW = Int(globalRect.width * scale)
         let pixelH = Int(globalRect.height * scale)

@@ -763,7 +763,8 @@ class OverlayWindowController {
     static func captureRegion(in view: ImageEditingView, crossScreenImage: () -> NSImage?) -> NSImage? {
         guard !view.isWaitingForSelectionPixels else { return nil }
         if view.stitchCaptureBackdrop != nil { return view.captureSelectedRegion() }
-        return crossScreenImage() ?? view.captureSelectedRegion()
+        guard let stitched = crossScreenImage() else { return view.captureSelectedRegion() }
+        return view.flattenCrossScreenSelection(stitched)
     }
 
     /// Snapshot editable history data, using a pre-captured raw image.

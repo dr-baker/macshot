@@ -626,7 +626,7 @@ class Annotation {
         return minDist
     }
 
-    func draw(in context: NSGraphicsContext) {
+    func draw(in context: NSGraphicsContext, isCensorPreview: Bool = false) {
         NSGraphicsContext.current = context
 
         // Source cuts clip in the canvas before applying the shape's rotation.
@@ -665,11 +665,11 @@ class Annotation {
         case .number:
             drawNumber()
         case .pixelate:
-            drawCensor(in: context)
+            drawCensor(in: context, preview: isCensorPreview)
         case .blur:
             // Legacy: existing blur annotations from before the merge
             if censorMode != .blur { censorMode = .blur }
-            drawCensor(in: context)
+            drawCensor(in: context, preview: isCensorPreview)
         case .measure:
             drawMeasure()
         case .loupe:
@@ -1979,8 +1979,7 @@ class Annotation {
 
         let srcBounds = sourceImageBounds
         let regionImage = NSImage(size: rect.size, flipped: false) { _ in
-            sourceImage.draw(in: NSRect(x: -rect.minX, y: -rect.minY,
-                                         width: srcBounds.width, height: srcBounds.height),
+            sourceImage.draw(in: srcBounds.offsetBy(dx: -rect.minX, dy: -rect.minY),
                              from: .zero, operation: .copy, fraction: 1.0)
             return true
         }
@@ -1989,10 +1988,8 @@ class Annotation {
 
     // MARK: - Pixelate
 
-    /// Bake the processed image from source, then release the source screenshot reference.
-    /// Called once when the annotation is finalized (mouseUp).
-    /// Bake the censored region (pixelate, blur, or solid fill).
-    /// Called by commitAnnotation() on finalization. Also handles legacy `.blur` tool.
+    /// Freeze the effect when a mark is committed or edited. If baking fails,
+    /// drawCensor still covers the entire mark without allocating an image.
     func bakePixelate() {
         // Legacy blur annotations + unified pixelate tool
         guard (tool == .pixelate || tool == .blur), bakedBlurNSImage == nil else { return }
@@ -2002,9 +1999,15 @@ class Annotation {
         let mode = censorMode
         let rect = boundingRect
 
+        // Pixelate also makes a 2x bitmap. Limit its area, while still
+        // admitting narrow scroll captures taller than 16,384 points.
+        guard rect.width >= 1, rect.height >= 1,
+              rect.width <= 65_535, rect.height <= 65_535,
+              (rect.width + 8) * (rect.height + 8) <= 16 * 1024 * 1024 else { return }
+
         // Solid mode: no source image needed — just a filled rect
         if mode == .solid {
-            let fillColor = color
+            let fillColor = color.withAlphaComponent(1)
             let img = NSImage(size: rect.size, flipped: false) { drawRect in
                 fillColor.setFill()
                 NSBezierPath(rect: drawRect).fill()
@@ -2064,21 +2067,22 @@ class Annotation {
     }
 
     /// Unified censor drawing — dispatches based on censorMode.
-    private func drawCensor(in context: NSGraphicsContext) {
+    private func drawCensor(in context: NSGraphicsContext, preview: Bool) {
         let rect = boundingRect
         guard rect.width > 0, rect.height > 0 else { return }
 
-        // Baked (finalized) — draw the result
-        if let baked = bakedBlurNSImage {
-            baked.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1.0)
-            return
-        }
-
-        if stitchAttachment != nil {
-            // A committed source fragment stays opaque while an edit rebakes,
-            // including thin fragments and failed image allocations.
-            NSColor.black.setFill()
-            NSBezierPath(rect: rect).fill()
+        if !preview || bakedBlurNSImage != nil || stitchAttachment != nil {
+            // Cover every touched device pixel first. A missing or transparent
+            // bake (including during a move) must never reveal the source.
+            let cg = context.cgContext
+            let visible = rect.intersection(cg.boundingBoxOfClipPath)
+            guard !visible.isEmpty else { return }
+            let coverage = cg.convertToUserSpace(cg.convertToDeviceSpace(visible).integral)
+            // Solid needs no bitmap, even when a mark exceeds the bake limit.
+            let fill = censorMode == .solid ? color.withAlphaComponent(1) : NSColor.black
+            fill.setFill()
+            cg.fill(coverage)
+            bakedBlurNSImage?.draw(in: rect, from: .zero, operation: .sourceOver, fraction: 1)
             return
         }
 
