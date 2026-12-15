@@ -1171,7 +1171,7 @@
 "  When opened in Editor:" = "  La deschiderea în editor:";
 
 /* Scroll capture recovery */
-"Scroll capture is incomplete" = "Captura cu derulare este incompletă";
+"Scroll capture is incomplete" = "Captură cu derulare incompletă";
 "Macshot could not add the next section." = "Macshot nu a putut adăuga secțiunea următoare.";
 "The bottom of the last frame is missing." = "Lipsește partea de jos a ultimului cadru.";
-"Nothing was saved or copied. You can review the captured portion in the editor." = "Nu s-a salvat sau copiat nimic. Poți verifica partea capturată în editor.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Nu s-a salvat sau copiat nimic. Poți revedea partea capturată în editor.";
