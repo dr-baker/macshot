@@ -240,6 +240,52 @@ final class StitchAccordionProjectionTests: XCTestCase {
         }
     }
 
+    func testStraight4KFoldKeepsHalfCoveredTopEdge() throws {
+        let source = try image([UInt8](repeating: 255, count: 3840 * 2160 * 4), width: 3840, height: 2160)
+        var document = StitchDocument(pieces: [StitchPiece(image: source)])
+        XCTAssertTrue(document.collapse(axis: .horizontal, from: 40, to: 82, texture: source))
+        document.style.transition = .accordion
+        document.style.accordionYaw = 0
+        document.style.accordionPerspective = 0
+        document.style.accordionSpread = 0.25
+        document.style.accordionPleats = 5
+        let projection = try XCTUnwrap(StitchAccordionProjection(document: document))
+        let output = try XCTUnwrap(StitchAccordionWarp.render(flatImage(document), projection: projection))
+        let pixels = try bytes(output)
+        // The original four-sample coverage test retains 3,296 pixels on this edge.
+        // Accumulating barycentric weights across the row loses 3,276 of them.
+        XCTAssertEqual(pixels[7], 128)
+        XCTAssertEqual((1...3840).filter { pixels[$0 * 4 + 3] > 0 }.count, 3296)
+    }
+
+    func testCrossed4KFoldsKeepTransparentSamplesBelowTheRoundingThreshold() throws {
+        let width = 3840, height = 2160
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt32.self)
+        for y in 0..<height {
+            for x in 0..<width where ((x + 5) / 11 + (y + 7) / 7) % 2 == 1 {
+                pixels[y * width + x] = .max
+            }
+        }
+        let source = try XCTUnwrap(context.makeImage())
+        var document = StitchDocument(pieces: [StitchPiece(image: source)])
+        XCTAssertTrue(document.collapse(axis: .vertical, from: 40, to: 400, texture: source))
+        let second = try XCTUnwrap(StitchRenderer.render(document))
+        XCTAssertTrue(document.collapse(axis: .horizontal, from: 60, to: 93, texture: second))
+        document.style.transition = .accordion
+        document.style.accordionYaw = 11.2
+        document.style.accordionPerspective = 14
+        document.style.accordionSpread = 0.75
+        document.style.accordionPleats = 5
+        let projection = try XCTUnwrap(StitchAccordionProjection(document: document))
+        let output = try XCTUnwrap(StitchAccordionWarp.render(flatImage(document), projection: projection))
+        let result = try bytes(output)
+        // Single-precision interpolation rounds this transparent pixel up to alpha 1.
+        XCTAssertEqual(result[(997 * output.width + 66) * 4 + 3], 0)
+    }
+
     func testSharedEdgesDoNotLeaveTransparentCracks() throws {
         for axis in [StitchAxis.horizontal, .vertical] {
             let document = try fixture(axis: axis, solid: true)
