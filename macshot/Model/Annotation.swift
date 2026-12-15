@@ -1968,24 +1968,6 @@ class Annotation {
         str.draw(at: NSPoint(x: labelX, y: labelY), withAttributes: attrs)
     }
 
-    // MARK: - Shared region crop
-
-    /// Render the source image region matching boundingRect into a new NSImage.
-    /// Uses NSImage drawing which handles all coordinate transforms correctly.
-    private func cropRegionFromSource() -> NSImage? {
-        guard let sourceImage = sourceImage else { return nil }
-        let rect = boundingRect
-        guard rect.width > 0, rect.height > 0 else { return nil }
-
-        let srcBounds = sourceImageBounds
-        let regionImage = NSImage(size: rect.size, flipped: false) { _ in
-            sourceImage.draw(in: srcBounds.offsetBy(dx: -rect.minX, dy: -rect.minY),
-                             from: .zero, operation: .copy, fraction: 1.0)
-            return true
-        }
-        return regionImage
-    }
-
     // MARK: - Pixelate
 
     /// Freeze the effect when a mark is committed or edited. If baking fails,
@@ -2024,10 +2006,9 @@ class Annotation {
             return
         }
 
-        guard let _ = sourceImage, let regionImage = cropRegionFromSource() else { return }
-        guard let tiffData = regionImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let cgImage = bitmap.cgImage else { return }
+        let destination = sourceImageBounds.offsetBy(dx: -rect.minX, dy: -rect.minY)
+        guard let cgImage = sourceImage?.pointRaster(width: Int(ceil(rect.width)), height: Int(ceil(rect.height)),
+                                                    drawnIn: destination) else { return }
 
         if mode == .blur {
             guard let blurredCG = applyGaussianBlur(to: cgImage) else { return }

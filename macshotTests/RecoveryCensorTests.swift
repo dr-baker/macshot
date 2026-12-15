@@ -49,6 +49,33 @@ final class RecoveryCensorTests: XCTestCase {
         return result
     }
 
+    func testBlurAndPixelateRasterizeOnlyOnceAtPointResolution() throws {
+        let bounds = CGRect(x: -10.5, y: 30.25, width: 96, height: 80)
+        let rect = CGRect(x: 2.25, y: 40.5, width: 51.25, height: 24.125)
+        for mode in [CensorMode.blur, .pixelate] {
+            var scales: [CGFloat] = []
+            let source = NSImage(size: bounds.size, flipped: false) { _ in
+                guard let context = NSGraphicsContext.current?.cgContext else { return false }
+                scales.append(context.ctm.a)
+                NSColor.red.setFill()
+                CGRect(origin: .zero, size: bounds.size).fill()
+                return true
+            }
+            let previous = NSGraphicsContext.current
+            let image = try XCTUnwrap(mark(rect, mode: mode, source: source, bounds: bounds).bakedBlurNSImage)
+            XCTAssertTrue(NSGraphicsContext.current === previous)
+            XCTAssertEqual(scales, [1])
+            XCTAssertEqual(image.size, rect.size)
+            let cg = try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            XCTAssertEqual(cg.width, mode == .blur ? 52 : 102)
+            XCTAssertEqual(cg.height, mode == .blur ? 25 : 48)
+            let bitmap = NSBitmapImageRep(cgImage: cg)
+            let color = try XCTUnwrap(bitmap.colorAt(x: cg.width / 2, y: cg.height / 2)?.usingColorSpace(.sRGB))
+            XCTAssertGreaterThan(color.redComponent, 0.99)
+            XCTAssertGreaterThan(color.alphaComponent, 0.99)
+        }
+    }
+
     func testShiftedExportAndReload() throws {
         let size = CGSize(width: 160, height: 84)
         for scale in [1, 2] {
@@ -213,5 +240,50 @@ final class RecoveryCensorTests: XCTestCase {
             a.draw(in: context)
             XCTAssertEqual(data[843], 255)
         }
+    }
+
+    func testOverlappingCensorsSurviveNudgeUndoAndEditableReloadOnP3() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 200, height: 90)
+        let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 400, height: 180, bitsPerComponent: 8,
+            bytesPerRow: 0, space: p3, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.setFillColor(try XCTUnwrap(CGColor(colorSpace: p3, components: [1, 0.2, 0, 1])))
+        ctx.fill(CGRect(x: 0, y: 0, width: 400, height: 180))
+        ctx.setFillColor(try XCTUnwrap(CGColor(colorSpace: p3, components: [0, 0.9, 0.4, 1])))
+        ctx.fill(CGRect(x: 200, y: 0, width: 200, height: 180))
+        let source = NSImage(cgImage: try XCTUnwrap(ctx.makeImage()), size: bounds.size)
+        let editor = EditorView(frame: bounds)
+        defer { editor.reset() }
+        editor.screenshotImage = source
+        editor.applySelection(bounds, preparePixels: false)
+        let modes: [CensorMode] = [.pixelate, .blur, .erase]
+        let annotations = modes.enumerated().map { i, mode in
+            mark(CGRect(x: 8 + i * 10, y: 20 + i * 8, width: 62, height: 28),
+                 mode: mode, source: source, bounds: bounds)
+        }
+        editor.setAnnotations(annotations)
+        func output() throws -> Data { try bytes(XCTUnwrap(editor.captureSelectedRegion())) }
+        func bakes() throws -> [Data] {
+            try editor.annotations.map { try bytes(XCTUnwrap($0.bakedBlurNSImage)) }
+        }
+        let before = try output()
+        let left = try bakes()
+        editor.selectAnnotations(annotations)
+        editor.nudgeSelectedAnnotations(by: CGPoint(x: 100, y: 0))
+        let moved = try output()
+        let right = try bakes()
+        for (a, b) in zip(left, right) { XCTAssertNotEqual(a, b) }
+        editor.undo()
+        XCTAssertEqual(try output(), before)
+        editor.redo()
+        XCTAssertEqual(try output(), moved)
+        let data = try XCTUnwrap(AnnotationSerializer.encode(editor.annotations))
+        editor.setAnnotations(try XCTUnwrap(AnnotationSerializer.decode(data, requireAll: true)))
+        XCTAssertEqual(try bakes(), right)
+        XCTAssertEqual(try output(), moved)
+        editor.selectAnnotations(editor.annotations)
+        editor.nudgeSelectedAnnotations(by: CGPoint(x: -100, y: 0))
+        XCTAssertEqual(try bakes(), left)
+        XCTAssertEqual(try output(), before)
     }
 }
