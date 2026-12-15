@@ -149,19 +149,8 @@ final class MarkerToolHandler: AnnotationToolHandler {
         guard let size = ocrPixelSize(for: selection.size),
               bounds.size.width > 0, bounds.size.height > 0,
               destination.minX.isFinite, destination.minY.isFinite,
-              destination.maxX.isFinite, destination.maxY.isFinite,
-              let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let context = CGContext(data: nil, width: size.width, height: size.height,
-                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
-                                          | CGImageAlphaInfo.premultipliedFirst.rawValue)
-        else { return nil }
-
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-        image.draw(in: destination, from: .zero, operation: .copy, fraction: 1)
-        return context.makeImage()
+              destination.maxX.isFinite, destination.maxY.isFinite else { return nil }
+        return image.pointRaster(width: size.width, height: size.height, drawnIn: destination)
     }
 
     private func snapToTextLines(annotation: Annotation, canvas: AnnotationCanvas) {
