@@ -131,6 +131,39 @@ final class MarkerToolHandler: AnnotationToolHandler {
 
     // MARK: - Smart marker OCR snapping
 
+    /// The old TIFF render rounded each dimension up at one pixel per point.
+    /// Using the source resolution instead can change which lines Vision finds.
+    static func ocrPixelSize(for size: CGSize) -> (width: Int, height: Int)? {
+        // A live scroll can exceed the saved-project pixel budget. Allow a full
+        // 32-bit TIFF payload, but reject unrepresentable sizes before allocation.
+        guard let width = Int(exactly: size.width.rounded(.up)), width > 0,
+              let height = Int(exactly: size.height.rounded(.up)), height > 0,
+              width <= Int(UInt32.max) / 4 / height else { return nil }
+        return (width, height)
+    }
+
+    static func makeOCRImage(_ image: NSImage, drawnIn bounds: CGRect, selection: CGRect) -> CGImage? {
+        // Both origins are in canvas coordinates. They cancel in the editor,
+        // while the overlay usually draws the screenshot from the canvas origin.
+        let destination = bounds.offsetBy(dx: -selection.origin.x, dy: -selection.origin.y)
+        guard let size = ocrPixelSize(for: selection.size),
+              bounds.size.width > 0, bounds.size.height > 0,
+              destination.minX.isFinite, destination.minY.isFinite,
+              destination.maxX.isFinite, destination.maxY.isFinite,
+              let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: size.width, height: size.height,
+                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
+                                      bitmapInfo: CGBitmapInfo.byteOrder32Little.rawValue
+                                          | CGImageAlphaInfo.premultipliedFirst.rawValue)
+        else { return nil }
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        image.draw(in: destination, from: .zero, operation: .copy, fraction: 1)
+        return context.makeImage()
+    }
+
     private func snapToTextLines(annotation: Annotation, canvas: AnnotationCanvas) {
         guard let screenshot = canvas.screenshotImage else {
             commitAnnotation(annotation, canvas: canvas)
@@ -157,22 +190,7 @@ final class MarkerToolHandler: AnnotationToolHandler {
             return
         }
 
-        // Crop the selection region to a CGImage for OCR. The screenshot fills
-        // captureDrawRect; offset it so the part inside selectionRect lands at the
-        // region image's origin. In overlay mode captureDrawRect.origin is .zero
-        // (so this is -selectionRect.origin); in the editor captureDrawRect ==
-        // selectionRect, so the offset is .zero — using captureDrawRect.origin
-        // here avoids double-counting selectionRect.origin in editor mode.
-        let regionImage = NSImage(size: selectionRect.size, flipped: false) { _ in
-            screenshot.draw(in: NSRect(x: captureDrawRect.origin.x - selectionRect.origin.x,
-                                        y: captureDrawRect.origin.y - selectionRect.origin.y,
-                                        width: captureDrawRect.width, height: captureDrawRect.height),
-                            from: .zero, operation: .copy, fraction: 1.0)
-            return true
-        }
-        guard let tiffData = regionImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let cgImage = bitmap.cgImage else {
+        guard let cgImage = Self.makeOCRImage(screenshot, drawnIn: captureDrawRect, selection: selectionRect) else {
             commitAnnotation(annotation, canvas: canvas)
             return
         }
@@ -264,19 +282,7 @@ final class MarkerToolHandler: AnnotationToolHandler {
         ocrInFlight = true
         let captureDrawRect = canvas.captureDrawRect
 
-        // See the matching crop in finishSmartMarker: offset by
-        // captureDrawRect.origin - selectionRect.origin so the editor's non-zero
-        // captureDrawRect.origin isn't double-counted.
-        let regionImage = NSImage(size: selectionRect.size, flipped: false) { _ in
-            screenshot.draw(in: NSRect(x: captureDrawRect.origin.x - selectionRect.origin.x,
-                                        y: captureDrawRect.origin.y - selectionRect.origin.y,
-                                        width: captureDrawRect.width, height: captureDrawRect.height),
-                            from: .zero, operation: .copy, fraction: 1.0)
-            return true
-        }
-        guard let tiffData = regionImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiffData),
-              let cgImage = bitmap.cgImage else {
+        guard let cgImage = Self.makeOCRImage(screenshot, drawnIn: captureDrawRect, selection: selectionRect) else {
             ocrInFlight = false
             return
         }
