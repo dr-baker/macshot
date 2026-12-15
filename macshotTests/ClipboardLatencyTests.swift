@@ -146,7 +146,7 @@ final class ClipboardLatencyTests: XCTestCase {
                         _ = stage { ImageEncoder.encodeClipboardPNG(pixels) }
                         _ = stage { ImageEncoder.encodeWithCGImageDestination(cgImage: pixels, type: "public.tiff", lossyQuality: nil) }
                         let representations = ImageEncoder.clipboardRepresentations(for: prepared, includeConfiguredFormat: false)
-                        stage { ImageEncoder.writeImagePasteboard(board, representations: representations) }
+                        XCTAssertTrue(stage { ImageEncoder.writeImagePasteboard(board, representations: representations) })
                         _ = try stage { try HistoryImageSnapshot(image: output, rawImage: annotated ? source : nil,
                             annotations: annotated ? view.annotations : nil, editState: nil) }
                         if iteration > 0 { samples.append(times) }

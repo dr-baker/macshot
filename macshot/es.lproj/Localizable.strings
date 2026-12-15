@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Volver a la pila al cerrar el editor";
 "  Click on preview:" = "  Clic en la vista previa:";
 "  When opened in Editor:" = "  Al abrir en el editor:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "La captura con desplazamiento está incompleta";
+"Macshot could not add the next section." = "Macshot no pudo añadir la siguiente sección.";
+"The bottom of the last frame is missing." = "Falta la parte inferior del último fotograma.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "No se guardó ni se copió nada. Puedes revisar la parte capturada en el editor.";

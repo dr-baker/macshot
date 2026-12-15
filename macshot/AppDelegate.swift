@@ -2992,13 +2992,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                                 width: primarySelRect.width, height: primarySelRect.height)
 
         // Determine scale from primary screen
-        let scale: CGFloat
-        if let screenshot = primary.screenshotImage,
-           let cg = screenshot.cgImage(forProposedRect: nil, context: nil, hints: nil) {
-            scale = CGFloat(cg.width) / screenshot.size.width
-        } else {
-            scale = primary.screen.backingScaleFactor
-        }
+        let scale = OverlayView.pixelScale(of: primary.screenshotImage) ?? primary.screen.backingScaleFactor
 
         let pixelW = Int(globalRect.width * scale)
         let pixelH = Int(globalRect.height * scale)
@@ -3722,21 +3716,15 @@ extension AppDelegate: OverlayWindowControllerDelegate {
                 stripCount: scc.stripCount, pixelSize: scc.stitchedPixelSize,
                 autoScrolling: true)
         }
-        scc.onSessionDone = { [weak self] finalImage in
-            self?.handleScrollCaptureCompleted(finalImage: finalImage)
+        scc.onSessionDone = { [weak self] result in
+            self?.handleScrollCaptureCompleted(result)
         }
-        #if LOCAL_DEV
-        scc.onCaptureFailed = { [weak self] message in
-            self?.showFailureToast(message)
-        }
-        #endif
 
         Task { await scc.startSession() }
     }
 
     func overlayDidRequestStopScrollCapture(_ controller: OverlayWindowController) {
         scrollCaptureController?.stopSession()
-        // onSessionDone fires asynchronously via handleScrollCaptureCompleted
     }
 
     func overlayDidRequestCopyScrollCapture(_ controller: OverlayWindowController) {
@@ -3757,9 +3745,6 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         captureController?.onPreviewUpdated = nil
         captureController?.onAutoScrollStarted = nil
         captureController?.onSessionDone = nil
-        #if LOCAL_DEV
-        captureController?.onCaptureFailed = nil
-        #endif
         captureController?.cancelSession()
         scrollCapturePreviewPanel?.close()
         scrollCapturePreviewPanel = nil
@@ -3906,7 +3891,7 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         }
     }
 
-    private func handleScrollCaptureCompleted(finalImage: NSImage?) {
+    private func handleScrollCaptureCompleted(_ result: ScrollCaptureController.Completion) {
         scrollCapturePreviewPanel?.close()
         scrollCapturePreviewPanel = nil
         scrollCaptureOverlayController?.setScrollCaptureState(isActive: false)
@@ -3915,9 +3900,40 @@ extension AppDelegate: OverlayWindowControllerDelegate {
         let copyRequested = scrollCaptureCopyRequested
         scrollCaptureCopyRequested = false
 
-        dismissOverlays()
+        // Keep focus here while the user chooses what to do with an incomplete capture.
+        if case .incomplete = result {
+            dismissOverlays(refocusPreviousApp: false)
+        } else {
+            dismissOverlays()
+        }
 
-        guard let image = finalImage else { return }
+        let image: NSImage
+        switch result {
+        case .empty:
+            return
+        case .failed(let reason):
+            showFailureToast(reason)
+            return
+        case .incomplete(let partial, let reason, let missingFooter):
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("Scroll capture is incomplete")
+            var details = [reason].compactMap { $0 }
+            if missingFooter { details.append(L("The bottom of the last frame is missing.")) }
+            details.append(L("Nothing was saved or copied. You can review the captured portion in the editor."))
+            alert.informativeText = details.joined(separator: " ")
+            alert.addButton(withTitle: L("Open in Editor"))
+            alert.addButton(withTitle: L("Discard")).hasDestructiveAction = true
+            NSApp.activate(ignoringOtherApps: true)
+            if alert.runModal() == .alertSecondButtonReturn {
+                returnFocusIfNeeded()
+            } else {
+                DetachedEditorWindowController.open(image: partial, fromCapture: true, disableBeautify: true)
+            }
+            return
+        case .complete(let full):
+            image = full
+        }
 
         let entryID = ScreenshotHistory.shared.add(image: image)
         let delivery = QuickCaptureMode.current.scrollCaptureDelivery(copyRequested: copyRequested)

@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "Επιστροφή στη στοίβα όταν κλείσει ο επεξεργαστής";
 "  Click on preview:" = "  Κλικ στην προεπισκόπηση:";
 "  When opened in Editor:" = "  Όταν ανοίγει στον επεξεργαστή:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Η λήψη με κύλιση είναι ελλιπής";
+"Macshot could not add the next section." = "Το Macshot δεν μπόρεσε να προσθέσει το επόμενο τμήμα.";
+"The bottom of the last frame is missing." = "Λείπει το κάτω μέρος του τελευταίου καρέ.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Δεν αποθηκεύτηκε ούτε αντιγράφηκε τίποτα. Μπορείτε να ελέγξετε το τμήμα που καταγράφηκε στο πρόγραμμα επεξεργασίας.";

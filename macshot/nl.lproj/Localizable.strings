@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Terug in stapel na sluiten editor";
 "  Click on preview:" = "  Klik op voorvertoning:";
 "  When opened in Editor:" = "  Bij openen in editor:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "De scrollende schermafbeelding is onvolledig";
+"Macshot could not add the next section." = "Macshot kon het volgende gedeelte niet toevoegen.";
+"The bottom of the last frame is missing." = "De onderkant van het laatste beeld ontbreekt.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Er is niets opgeslagen of gekopieerd. Je kunt het vastgelegde gedeelte in de editor bekijken.";

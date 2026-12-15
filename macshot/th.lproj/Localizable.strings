@@ -1167,3 +1167,9 @@
 "Return to stack when editor closes" = "กลับเข้ากองเมื่อปิดตัวแก้ไข";
 "  Click on preview:" = "  คลิกที่ภาพตัวอย่าง:";
 "  When opened in Editor:" = "  เมื่อเปิดในตัวแก้ไข:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "จับภาพแบบเลื่อนได้ไม่ครบ";
+"Macshot could not add the next section." = "Macshot ไม่สามารถเพิ่มส่วนถัดไปได้";
+"The bottom of the last frame is missing." = "ส่วนล่างของเฟรมสุดท้ายหายไป";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "ยังไม่ได้บันทึกหรือคัดลอกสิ่งใด คุณตรวจสอบส่วนที่จับภาพได้ในตัวแก้ไข";

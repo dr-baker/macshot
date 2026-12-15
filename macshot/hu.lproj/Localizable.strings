@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Vissza a verembe a szerkesztő bezárásakor";
 "  Click on preview:" = "  Kattintás az előnézetre:";
 "  When opened in Editor:" = "  Szerkesztőben megnyitva:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "A görgetett képernyőkép hiányos";
+"Macshot could not add the next section." = "A Macshot nem tudta hozzáadni a következő részt.";
+"The bottom of the last frame is missing." = "Az utolsó képkocka alja hiányzik.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Semmit sem mentettünk vagy másoltunk. A rögzített részt a szerkesztőben ellenőrizheti.";

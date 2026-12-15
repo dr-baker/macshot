@@ -1165,3 +1165,9 @@
 "Return to stack when editor closes" = "Palauta pinoon, kun editori suljetaan";
 "  Click on preview:" = "  Esikatselun napsautus:";
 "  When opened in Editor:" = "  Kun avataan editorissa:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Vierityskaappaus jäi kesken";
+"Macshot could not add the next section." = "Macshot ei voinut lisätä seuraavaa osaa.";
+"The bottom of the last frame is missing." = "Viimeisen kuvan alaosa puuttuu.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Mitään ei tallennettu tai kopioitu. Voit tarkistaa kaapatun osan editorissa.";

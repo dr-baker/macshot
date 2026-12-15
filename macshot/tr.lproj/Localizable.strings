@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "Düzenleyici kapanınca yığına geri dön";
 "  Click on preview:" = "  Önizlemeye tıklama:";
 "  When opened in Editor:" = "  Düzenleyicide açıldığında:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Kaydırmalı ekran görüntüsü eksik";
+"Macshot could not add the next section." = "Macshot sonraki bölümü ekleyemedi.";
+"The bottom of the last frame is missing." = "Son karenin alt kısmı eksik.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Hiçbir şey kaydedilmedi veya kopyalanmadı. Yakalanan kısmı düzenleyicide inceleyebilirsiniz.";

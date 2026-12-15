@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Vrátiť do zásobníka po zatvorení editora";
 "  Click on preview:" = "  Kliknutie na náhľad:";
 "  When opened in Editor:" = "  Pri otvorení v editore:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Snímka s posúvaním je neúplná";
+"Macshot could not add the next section." = "Macshot nemohol pridať ďalšiu časť.";
+"The bottom of the last frame is missing." = "Chýba spodná časť poslednej snímky.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Nič sa neuložilo ani neskopírovalo. Zachytenú časť si môžete prezrieť v editore.";

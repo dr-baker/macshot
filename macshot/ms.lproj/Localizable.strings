@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Kembali ke timbunan apabila editor ditutup";
 "  Click on preview:" = "  Klik pada pratonton:";
 "  When opened in Editor:" = "  Apabila dibuka dalam Editor:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Tangkapan skrin menatal tidak lengkap";
+"Macshot could not add the next section." = "Macshot tidak dapat menambah bahagian seterusnya.";
+"The bottom of the last frame is missing." = "Bahagian bawah bingkai terakhir tiada.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Tiada apa-apa yang disimpan atau disalin. Anda boleh menyemak bahagian yang ditangkap dalam editor.";

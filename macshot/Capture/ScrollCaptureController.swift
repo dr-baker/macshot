@@ -45,9 +45,14 @@ final class ScrollCaptureController {
     // MARK: - Callbacks
 
     var onStripAdded:  ((Int) -> Void)?
-    var onSessionDone: ((NSImage?) -> Void)?
-    /// Dev capture failures arrive after onSessionDone has torn down the capture UI.
-    var onCaptureFailed: ((String) -> Void)?
+    enum Completion {
+        case empty
+        case failed(String)
+        case complete(NSImage)
+        case incomplete(NSImage, reason: String?, missingFooter: Bool)
+    }
+
+    var onSessionDone: ((Completion) -> Void)?
     var onAutoScrollStarted: (() -> Void)?
     var onPreviewUpdated: ((NSImage) -> Void)?
 
@@ -78,13 +83,11 @@ final class ScrollCaptureController {
     private let captureQueue = DispatchQueue(label: "macshot.scrollcapture", qos: .userInitiated)
 
     // Frame state
-    private var lastComparedTIFF: Data?  // TIFF of last settled frame for byte comparison
     private var stitcher: ScrollStitcher?
 
     // Match tracking
     private var matchNotFoundCount: Int = 0
     private let maxMatchNotFound: Int = 8  // stop after 8 consecutive failures
-    private var didReportFirstMatch: Bool = false
     private var hasScrolledOnce: Bool = false
     private var consecutiveZeroShifts: Int = 0
     private let maxZeroShiftsBeforeStop: Int = 6
@@ -156,7 +159,7 @@ final class ScrollCaptureController {
 
         // Capture first settled frame
         guard let firstFrame = await captureSettledFrame() else {
-            if !isCancelled { onSessionDone?(nil) }
+            if !isCancelled { endSession(interruption: L("Capture failed · try another region")) }
             return
         }
         guard !isCancelled else { return }
@@ -164,7 +167,6 @@ final class ScrollCaptureController {
         isActive = true
         stitcher = ScrollStitcher(firstFrame: firstFrame, handlesPinnedContent: frozenDetectionEnabled)
         matchNotFoundCount = 0
-        didReportFirstMatch = false
         hasScrolledOnce = false
         consecutiveZeroShifts = 0
         stripCount = 1
@@ -181,52 +183,38 @@ final class ScrollCaptureController {
         }
     }
 
-    private var didDeliver = false
+    // A later aligned frame clears a transient failure. Stop or Copy while
+    // the last section is still unresolved must offer the partial result.
+    private var unresolvedFrame = false
 
     func stopSession() {
-        // The HUD (and its Stop button) is on screen before `isActive` becomes
-        // true — startSession first awaits a settled frame, which can take a
-        // couple of seconds on a page with a blinking caret or a clock. A stop
-        // in that window used to do nothing at all, and the session then
-        // installed its scroll monitors anyway.
-        // Delivers at most once: Stop, Return and ⌘C can all arrive for the
-        // same session, and a second stop must not report an empty result.
-        guard !didDeliver, isActive || !isCancelled else { return }
-        didDeliver = true
-        guard isActive else {
-            isCancelled = true
-            #if LOCAL_DEV
-            screenshotFilter = nil
-            screenshotConfiguration = nil
-            #endif
-            onSessionDone?(nil)
+        endSession(interruption: unresolvedFrame ? L("Macshot could not add the next section.") : nil)
+    }
+
+    private func endSession(interruption: String?) {
+        // Stop can arrive before the first frame, or again during delivery.
+        // Tear down once, retaining only the committed image for the callback.
+        guard !isCancelled else { return }
+        let capture = stitcher
+        cancelSession()
+        guard let capture else {
+            onSessionDone?(interruption.map(Completion.failed) ?? .empty)
             return
         }
-        isActive = false
-        #if LOCAL_DEV
-        isCancelled = true
-        screenshotFilter = nil
-        screenshotConfiguration = nil
-        #endif
+        onSessionDone?(Self.finish(capture, scale: backingScale, interruption: interruption))
+    }
 
-        autoScrollTask?.cancel(); autoScrollTask = nil
-        settlementTimer?.invalidate(); settlementTimer = nil
-        burstTimer?.invalidate(); burstTimer = nil
-        pendingCaptureTask?.cancel(); pendingCaptureTask = nil
-        if let m = scrollMonitorGlobal { NSEvent.removeMonitor(m); scrollMonitorGlobal = nil }
-        if let m = scrollMonitorLocal  { NSEvent.removeMonitor(m); scrollMonitorLocal  = nil }
-        autoScrollActive = false
-
-        // Deliver final image
-        let finalImage: NSImage?
-        if let cg = stitcher?.finish() {
-            let ptSize = CGSize(width: CGFloat(cg.width) / backingScale,
-                                height: CGFloat(cg.height) / backingScale)
-            finalImage = NSImage(cgImage: cg, size: ptSize)
-        } else {
-            finalImage = nil
+    static func finish(_ stitcher: ScrollStitcher, scale: CGFloat, interruption: String?) -> Completion {
+        // A refused append leaves the last committed frame and its footer intact.
+        // If the footer itself fails twice, only the preview is recoverable.
+        let finished = stitcher.finish() ?? stitcher.finish()
+        let cg = finished ?? stitcher.image
+        let size = CGSize(width: CGFloat(cg.width) / scale, height: CGFloat(cg.height) / scale)
+        let image = NSImage(cgImage: cg, size: size)
+        if interruption != nil || finished == nil {
+            return .incomplete(image, reason: interruption, missingFooter: finished == nil)
         }
-        onSessionDone?(finalImage)
+        return .complete(image)
     }
 
     func cancelSession() {
@@ -236,6 +224,8 @@ final class ScrollCaptureController {
         // already been dismissed.
         isCancelled = true
         isActive = false
+        stitcher = nil
+        stitchedImage = nil
 
         autoScrollTask?.cancel(); autoScrollTask = nil
         settlementTimer?.invalidate(); settlementTimer = nil
@@ -409,15 +399,7 @@ final class ScrollCaptureController {
     }
 
     private func failCapture(_ error: Error) {
-        guard !isCancelled else { return }
-        isCancelled = true
-        if isActive {
-            // Keep the valid accumulated image, then tell the user why capture stopped.
-            stopSession()
-        } else {
-            onSessionDone?(nil)
-        }
-        onCaptureFailed?(L("Capture failed · try another region") + ": " + error.localizedDescription)
+        endSession(interruption: L("Capture failed · try another region") + ": " + error.localizedDescription)
     }
     #else
 
@@ -475,7 +457,6 @@ final class ScrollCaptureController {
             }
 
             if let prevTIFF = previousTIFF, currentTIFF == prevTIFF {
-                lastComparedTIFF = currentTIFF
                 return cg
             }
 
@@ -530,7 +511,6 @@ final class ScrollCaptureController {
     /// Core auto-scroll loop: scroll → captureAndCompare → repeat.
     private func autoScrollLoop(linesPerTick: Int32, burstCount: Int) async {
         while isActive && autoScrollActive {
-            #if LOCAL_DEV
             guard !Task.isCancelled else { return }
             // The previous manual screenshot may still be awaiting SCK. Do not
             // scroll past its content while that frame is in flight.
@@ -538,7 +518,6 @@ final class ScrollCaptureController {
                 try? await Task.sleep(nanoseconds: 20_000_000)
                 continue
             }
-            #endif
             // Post scroll event(s)
             for _ in 0..<burstCount {
                 if let event = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1,
@@ -552,22 +531,10 @@ final class ScrollCaptureController {
                 }
             }
 
-            // captureAndCompare: settle, capture, compare, stitch.
-            // `isCapturing` serializes this against a manual settledCapture
-            // that may still be running — both mutate the stitcher and
-            // stripCount around their suspension points.
-            #if !LOCAL_DEV
-            if isCapturing {
-                try? await Task.sleep(nanoseconds: 20_000_000)
-                continue
-            }
-            #endif
             isCapturing = true
             let success = await captureAndCompare()
             isCapturing = false
-            #if LOCAL_DEV
             guard isActive, autoScrollActive, !Task.isCancelled else { return }
-            #endif
 
             if !success {
                 matchNotFoundCount += 1
@@ -615,6 +582,7 @@ final class ScrollCaptureController {
             let frame = captureFrame()
             #endif
             guard let cg = frame else {
+                unresolvedFrame = true
                 try? await Task.sleep(nanoseconds: 30_000_000)
                 continue
             }
@@ -625,10 +593,10 @@ final class ScrollCaptureController {
                     cont.resume(returning: bitmapRep.tiffRepresentation)
                 }
             }
-            #if LOCAL_DEV
-            guard isActive, !isCancelled, !Task.isCancelled else { return false }
-            #endif
+            guard isActive, !Task.isCancelled else { return false }
+            if let scrollGeneration, scrollGeneration != manualScrollGeneration { return false }
             guard let currentTIFF = tiffData else {
+                unresolvedFrame = true
                 try? await Task.sleep(nanoseconds: waitNs)
                 waitNs = min(waitNs * 3 / 2, 80_000_000)
                 continue
@@ -636,7 +604,6 @@ final class ScrollCaptureController {
 
             if let prevTIFF = previousTIFF, currentTIFF == prevTIFF {
                 settledCG = cg
-                lastComparedTIFF = currentTIFF
                 break
             }
 
@@ -645,9 +612,13 @@ final class ScrollCaptureController {
             waitNs = min(waitNs * 3 / 2, 80_000_000)
         }
 
-        guard isActive, !Task.isCancelled, let currentFrame = settledCG else { return false }
+        guard isActive, !Task.isCancelled else { return false }
         if let scrollGeneration {
             guard !autoScrollActive, scrollGeneration == manualScrollGeneration else { return false }
+        }
+        guard let currentFrame = settledCG else {
+            unresolvedFrame = true
+            return false
         }
         switch process(currentFrame) {
         case .appended:
@@ -659,7 +630,7 @@ final class ScrollCaptureController {
                 stopSession()
             }
             return false
-        case .pending, .noMatch:
+        case .pending, .noMatch, .renderFailed:
             return false
         }
     }
@@ -680,11 +651,21 @@ final class ScrollCaptureController {
 
     private func process(_ frame: CGImage) -> ScrollStitcher.Outcome {
         guard let stitcher else { return .noMatch }
-        let outcome = stitcher.add(frame, pointer: pointerRect(in: frame))
-        if outcome == .appended {
+        let pointer = pointerRect(in: frame)
+        var outcome = stitcher.add(frame, pointer: pointer)
+        if outcome == .renderFailed {
+            // Retry the same frame once before scrolling any further.
+            outcome = stitcher.add(frame, pointer: pointer)
+        }
+        unresolvedFrame = outcome == .noMatch
+        switch outcome {
+        case .renderFailed:
+            endSession(interruption: L("Macshot could not add the next section."))
+        case .pending, .noMovement, .noMatch:
+            break
+        case .appended:
             hasScrolledOnce = true
             stripCount += 1
-            didReportFirstMatch = true
             stitchedImage = stitcher.image
             stitchedPixelSize = CGSize(width: CGFloat(stitcher.image.width), height: CGFloat(stitcher.image.height))
             emitPreview()
@@ -736,6 +717,7 @@ final class ScrollCaptureController {
         settlementTimer = nil
         guard burstTimer == nil else { return }
         grabAndProcess()
+        guard isActive else { return }
         burstTimer = Timer.scheduledTimer(withTimeInterval: manualCaptureInterval, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.isActive else { timer.invalidate(); return }
@@ -771,7 +753,10 @@ final class ScrollCaptureController {
             _ = self.process(frame)
         }
         #else
-        guard let frame = captureFrame() else { return }
+        guard let frame = captureFrame() else {
+            unresolvedFrame = true
+            return
+        }
         _ = process(frame)
         #endif
     }

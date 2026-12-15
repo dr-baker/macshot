@@ -1167,3 +1167,9 @@
 "Return to stack when editor closes" = "Trở lại ngăn xếp khi đóng trình chỉnh sửa";
 "  Click on preview:" = "  Nhấp vào bản xem trước:";
 "  When opened in Editor:" = "  Khi mở trong trình chỉnh sửa:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Ảnh chụp cuộn chưa hoàn chỉnh";
+"Macshot could not add the next section." = "Macshot không thể thêm phần tiếp theo.";
+"The bottom of the last frame is missing." = "Thiếu phần dưới cùng của khung hình cuối.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Chưa lưu hoặc sao chép gì. Bạn có thể xem lại phần đã chụp trong trình chỉnh sửa.";
