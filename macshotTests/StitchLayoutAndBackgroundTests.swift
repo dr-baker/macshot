@@ -88,6 +88,28 @@ final class StitchLayoutAndBackgroundTests: XCTestCase {
         }
     }
 
+    func testAutomaticFillBreaksTiesByColorAndClearsBinsBetweenSwatches() throws {
+        let red: [UInt8] = [255, 0, 0, 255], blue: [UInt8] = [0, 0, 255, 255]
+        func strip(_ pixels: [UInt8]) throws -> CGImage {
+            try XCTUnwrap(CGImage(width: 2, height: 1, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: 8, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+                provider: CGDataProvider(data: Data(pixels) as CFData)!, decode: nil,
+                shouldInterpolate: false, intent: .defaultIntent))
+        }
+        let right = StitchPiece(image: try strip(blue + blue), origin: CGPoint(x: 128, y: 0))
+        func background(_ left: [UInt8]) throws -> [UInt8] {
+            let document = StitchDocument(pieces: [StitchPiece(image: try strip(left)), right])
+            return bytes(try XCTUnwrap(StitchRenderer.renderBackground(document)))
+        }
+        // Red has the smaller quantized key. Its votes cannot carry into the blue strip.
+        let expected = try background(red + red)
+        XCTAssertEqual(try background(red + blue), expected)
+        XCTAssertEqual(try background(blue + red), expected)
+        let nearBlue = pixel(expected, width: 130, x: 127, y: 0)
+        XCTAssertGreaterThan(nearBlue[2], nearBlue[0])
+    }
+
     func testAutomaticBackgroundPreviewUsesSameNeighborColors() throws {
         let red = ImageProbe.solidImage(width: 8, height: 8, color: CGColor(srgbRed: 1, green: 0, blue: 0, alpha: 1))
             .cgImage(forProposedRect: nil, context: nil, hints: nil)!

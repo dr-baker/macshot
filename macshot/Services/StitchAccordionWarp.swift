@@ -123,7 +123,8 @@ nonisolated enum StitchAccordionWarp {
         }
         // Each band owns its output rows and a scanline of depth. Textures and
         // triangle order are immutable until all bands finish.
-        let bandCount = outputWidth * outputHeight < 262_144 ? 1 : min(8, (outputHeight + 63) / 64)
+        let maxBands = min(ProcessInfo.processInfo.activeProcessorCount, 12)
+        let bandCount = outputWidth * outputHeight < 131_072 ? 1 : min(maxBands, (outputHeight + 31) / 32)
         DispatchQueue.concurrentPerform(iterations: bandCount) { band in
             let firstRow = band * outputHeight / bandCount
             let endRow = (band + 1) * outputHeight / bandCount
@@ -140,71 +141,9 @@ nonisolated enum StitchAccordionWarp {
                     nextFace += 1
                 }
                 for index in activeFaces {
-                    let triangle = rasterFaces[index]
-                    let face = triangle.face
-                    for x in triangle.x0...triangle.x1 {
-                        let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
-                        let weights = triangle.weights(point)
-                        guard triangle.containsInterior(weights),
-                              let coverage = triangle.coverage(at: point, center: weights), coverage > 0 else { continue }
-                        let wa = weights.x / face.a.depth, wb = weights.y / face.b.depth, wc = weights.z / face.c.depth
-                        let total = wa + wb + wc
-                        guard total > 0 else { continue }
-                        let depth = 1 / total
-                        guard depth < nearestDepth[x] - 0.000000001 else { continue }
-                        if let color = triangle.paperColor {
-                            let alpha = color.alpha * 255 * coverage
-                            let offset = (y * outputWidth + x) * 4
-                            let light = 255 * face.shade * coverage
-                            output[offset] = UInt8(max(0, min(alpha, color.red * light)).rounded())
-                            output[offset + 1] = UInt8(max(0, min(alpha, color.green * light)).rounded())
-                            output[offset + 2] = UInt8(max(0, min(alpha, color.blue * light)).rounded())
-                            output[offset + 3] = UInt8(max(0, min(255, alpha)).rounded())
-                            nearestDepth[x] = depth
-                            continue
-                        }
-                        let sourceX: CGFloat, sourceY: CGFloat
-                        let sampleWidth: Int, sampleHeight: Int, pixels: UnsafePointer<UInt8>
-                        let minSampleX: CGFloat, maxSampleX: CGFloat, minSampleY: CGFloat, maxSampleY: CGFloat
-                        if let material = face.paperTexture, let raster = triangle.texture,
-                           let auv = face.a.paperUV, let buv = face.b.paperUV, let cuv = face.c.paperUV {
-                            let u = (wa * auv.x + wb * buv.x + wc * cuv.x) / total
-                            let v = (wa * auv.y + wb * buv.y + wc * cuv.y) / total
-                            sourceX = (material.source.minX + (material.horizontalFlipped ? 1 - u : u) * material.source.width) * raster.scaleX - 0.5
-                            sourceY = (material.source.minY + (material.verticalFlipped ? 1 - v : v) * material.source.height) * raster.scaleY - 0.5
-                            sampleWidth = raster.width; sampleHeight = raster.height; pixels = raster.pixels
-                            minSampleX = material.source.minX * raster.scaleX
-                            maxSampleX = max(minSampleX, material.source.maxX * raster.scaleX - 1)
-                            minSampleY = material.source.minY * raster.scaleY
-                            maxSampleY = max(minSampleY, material.source.maxY * raster.scaleY - 1)
-                        } else {
-                            sourceX = ((wa * face.a.source.x + wb * face.b.source.x + wc * face.c.source.x) / total - bounds.minX) * scaleX - 0.5
-                            sourceY = ((wa * face.a.source.y + wb * face.b.source.y + wc * face.c.source.y) / total - bounds.minY) * scaleY - 0.5
-                            sampleWidth = width; sampleHeight = height; pixels = UnsafePointer(input)
-                            minSampleX = 0; maxSampleX = CGFloat(width - 1)
-                            minSampleY = 0; maxSampleY = CGFloat(height - 1)
-                        }
-                        let sx = max(0, min(CGFloat(sampleWidth - 1), max(minSampleX, min(maxSampleX, sourceX))))
-                        let sy = max(0, min(CGFloat(sampleHeight - 1), max(minSampleY, min(maxSampleY, sourceY))))
-                        let left = Int(floor(sx)), top = Int(floor(sy))
-                        let right = min(sampleWidth - 1, left + 1), bottom = min(sampleHeight - 1, top + 1)
-                        let fx = sx - CGFloat(left), fy = sy - CGFloat(top)
-                        let p00 = (top * sampleWidth + left) * 4, p10 = (top * sampleWidth + right) * 4
-                        let p01 = (bottom * sampleWidth + left) * 4, p11 = (bottom * sampleWidth + right) * 4
-                        let w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
-                        func sampled(_ channel: Int) -> CGFloat {
-                            CGFloat(pixels[p00 + channel]) * w00 + CGFloat(pixels[p10 + channel]) * w10
-                                + CGFloat(pixels[p01 + channel]) * w01 + CGFloat(pixels[p11 + channel]) * w11
-                        }
-                        let alpha = sampled(3) * coverage
-                        let offset = (y * outputWidth + x) * 4
-                        for channel in 0..<3 {
-                            // Keep premultiplied colors valid even on white or translucent paper.
-                            output[offset + channel] = UInt8(max(0, min(alpha, sampled(channel) * face.shade * coverage)).rounded())
-                        }
-                        output[offset + 3] = UInt8(max(0, min(255, alpha)).rounded())
-                        nearestDepth[x] = depth
-                    }
+                    rasterFaces[index].render(row: y, output: output + y * outputWidth * 4,
+                                              depth: &nearestDepth, source: input, width: width, height: height,
+                                              origin: bounds.origin, scaleX: scaleX, scaleY: scaleY)
                 }
             }
         }
@@ -342,6 +281,108 @@ nonisolated enum StitchAccordionWarp {
         let y0: Int
         let y1: Int
 
+        /// Each weight is linear in x. Clip the row to the intersection of the
+        /// three half-planes, leaving room for exterior antialiasing. Round out
+        /// and let the original coverage test decide ties at shared edges.
+        private func span(at y: CGFloat) -> ClosedRange<Int>? {
+            var lo = CGFloat(x0) + 0.5, hi = CGFloat(x1) + 0.5
+            func clip(slope: CGFloat, intercept: CGFloat, edge: CGFloat, bit: Int) {
+                guard abs(slope) > 1e-12 else { return }
+                let limit = face.boundaryEdges & bit == 0 ? -1e-8 : -0.501 / edge
+                let x = c.x + (limit - intercept) / slope
+                if slope > 0 { lo = max(lo, x) }
+                else { hi = min(hi, x) }
+            }
+            let dxA = (b.y - c.y) / denominator, dxB = (c.y - a.y) / denominator
+            let base = weights(CGPoint(x: c.x, y: y))
+            clip(slope: dxA, intercept: base.x, edge: edgeA, bit: 1)
+            clip(slope: dxB, intercept: base.y, edge: edgeB, bit: 2)
+            clip(slope: -dxA - dxB, intercept: base.z, edge: edgeC, bit: 4)
+            guard lo <= hi else { return nil }
+            return Int(floor(lo - 0.5))...Int(ceil(hi - 0.5))
+        }
+
+        func render(row: Int, output: UnsafeMutablePointer<UInt8>, depth: inout [CGFloat],
+                    source: UnsafePointer<UInt8>, width: Int, height: Int,
+                    origin: CGPoint, scaleX: CGFloat, scaleY: CGFloat) {
+            let y = CGFloat(row) + 0.5
+            guard let range = span(at: y) else { return }
+            // Pick a material once per row. Keeping the interpolation order in
+            // Double preserves half-channel ties on partially transparent pixels.
+            if let color = paperColor {
+                draw(range, y: y, output: output, depth: &depth) { _, _, _, _, coverage in
+                    let light = 255 * face.shade * coverage
+                    return SIMD4(Double(color.red * light), Double(color.green * light),
+                                 Double(color.blue * light), Double(color.alpha * 255 * coverage))
+                }
+            } else if let material = face.paperTexture, let texture,
+                      let a = face.a.paperUV, let b = face.b.paperUV, let c = face.c.paperUV {
+                let crop = material.source
+                let minX = crop.minX * texture.scaleX, minY = crop.minY * texture.scaleY
+                let maxX = max(minX, crop.maxX * texture.scaleX - 1)
+                let maxY = max(minY, crop.maxY * texture.scaleY - 1)
+                draw(range, y: y, output: output, depth: &depth) { wa, wb, wc, total, coverage in
+                    let u = (wa * a.x + wb * b.x + wc * c.x) / total
+                    let v = (wa * a.y + wb * b.y + wc * c.y) / total
+                    let sx = (crop.minX + (material.horizontalFlipped ? 1 - u : u) * crop.width) * texture.scaleX - 0.5
+                    let sy = (crop.minY + (material.verticalFlipped ? 1 - v : v) * crop.height) * texture.scaleY - 0.5
+                    return sample(texture.pixels, width: texture.width, height: texture.height,
+                                  x: max(minX, min(maxX, sx)), y: max(minY, min(maxY, sy)), coverage: coverage)
+                }
+            } else {
+                let a = face.a.source, b = face.b.source, c = face.c.source
+                draw(range, y: y, output: output, depth: &depth) { wa, wb, wc, total, coverage in
+                    let sx = ((wa * a.x + wb * b.x + wc * c.x) / total - origin.x) * scaleX - 0.5
+                    let sy = ((wa * a.y + wb * b.y + wc * c.y) / total - origin.y) * scaleY - 0.5
+                    return sample(source, width: width, height: height, x: sx, y: sy, coverage: coverage)
+                }
+            }
+        }
+
+        @inline(__always)
+        private func draw(_ range: ClosedRange<Int>, y: CGFloat, output: UnsafeMutablePointer<UInt8>,
+                          depth: inout [CGFloat],
+                          color: (CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) -> SIMD4<Double>) {
+            for x in range {
+                let point = CGPoint(x: CGFloat(x) + 0.5, y: y)
+                let center = weights(point)
+                guard containsInterior(center), let coverage = coverage(at: point, center: center),
+                      coverage > 0 else { continue }
+                let wa = center.x / face.a.depth, wb = center.y / face.b.depth, wc = center.z / face.c.depth
+                let total = wa + wb + wc
+                guard total > 0 else { continue }
+                let distance = 1 / total
+                guard distance < depth[x] - 1e-9 else { continue }
+                let rgba = color(wa, wb, wc, total, coverage)
+                let alpha = rgba.w
+                let offset = x * 4
+                output[offset] = UInt8(max(0, min(alpha, rgba.x)).rounded())
+                output[offset + 1] = UInt8(max(0, min(alpha, rgba.y)).rounded())
+                output[offset + 2] = UInt8(max(0, min(alpha, rgba.z)).rounded())
+                output[offset + 3] = UInt8(max(0, min(255, alpha)).rounded())
+                depth[x] = distance
+            }
+        }
+
+        @inline(__always)
+        private func sample(_ pixels: UnsafePointer<UInt8>, width: Int, height: Int,
+                            x: CGFloat, y: CGFloat, coverage: CGFloat) -> SIMD4<Double> {
+            let sx = max(0, min(CGFloat(width - 1), x)), sy = max(0, min(CGFloat(height - 1), y))
+            let left = Int(sx), top = Int(sy)
+            let right = min(width - 1, left + 1), bottom = min(height - 1, top + 1)
+            let fx = Double(sx - CGFloat(left)), fy = Double(sy - CGFloat(top))
+            func rgba(_ x: Int, _ y: Int) -> SIMD4<Double> {
+                let offset = (y * width + x) * 4
+                return SIMD4(Double(pixels[offset]), Double(pixels[offset + 1]),
+                             Double(pixels[offset + 2]), Double(pixels[offset + 3]))
+            }
+            let w00 = (1 - fx) * (1 - fy), w10 = fx * (1 - fy), w01 = (1 - fx) * fy, w11 = fx * fy
+            let sample = rgba(left, top) * w00 + rgba(right, top) * w10
+                + rgba(left, bottom) * w01 + rgba(right, bottom) * w11
+            let shade = Double(face.shade)
+            return sample * SIMD4(shade, shade, shade, 1) * Double(coverage)
+        }
+
         func weights(_ point: CGPoint) -> StitchAccordionProjection.Weights {
             let wa = ((b.y - c.y) * (point.x - c.x) + (c.x - b.x) * (point.y - c.y)) / denominator
             let wb = ((c.y - a.y) * (point.x - c.x) + (a.x - c.x) * (point.y - c.y)) / denominator
@@ -357,9 +398,7 @@ nonisolated enum StitchAccordionWarp {
         }
 
         func coverage(at point: CGPoint, center: StitchAccordionProjection.Weights) -> CGFloat? {
-            guard face.boundaryEdges != 0 else {
-                return min(center.x, center.y, center.z) >= -0.000000001 ? 1 : nil
-            }
+            guard face.boundaryEdges != 0 else { return 1 }
             // Fully interior pixels do not need subpixel work.
             if (face.boundaryEdges & 1 == 0 || center.x * edgeA >= 0.71)
                 && (face.boundaryEdges & 2 == 0 || center.y * edgeB >= 0.71)

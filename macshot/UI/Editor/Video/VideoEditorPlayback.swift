@@ -25,8 +25,10 @@ final class VideoEditorPlayback {
     var onError: ((String) -> Void)?
 
     private var mapping = VideoTimelineMapping(entries: [])
-    private var usesComposition = false
-    private var topology = ""
+    // The preview always spans the entire document with audio. The source,
+    // camera and cadence are fixed for this player. Only timing edits change
+    // the tracks. Keep them with their time map until we replace the item.
+    private var previewTimeline: (key: String, processed: VideoCompositionBuilder.Result)?
     private var timeObserver: Any?
     private var rateObservation: NSKeyValueObservation?
     private var rebuildScheduled = false
@@ -64,11 +66,13 @@ final class VideoEditorPlayback {
 
     func tearDown() {
         if let observerID { document.removeObserver(observerID) }
+        observerID = nil
         if let timeObserver { player.removeTimeObserver(timeObserver) }
         timeObserver = nil
         rateObservation = nil
         player.pause()
         player.replaceCurrentItem(with: nil)
+        previewTimeline = nil
     }
 
     // MARK: Composition
@@ -97,21 +101,27 @@ final class VideoEditorPlayback {
     /// Rebuilds the preview. Keeps the current item unless the timeline's
     /// structure changed.
     func rebuild(forceItem: Bool = false) {
+        // A pending edit can reach the main queue after the window closes.
+        guard observerID != nil else { return }
         let project = document.project
-        let key = topologyKey()
         let needsComposition = !project.cuts.isEmpty || !project.speeds.isEmpty || !project.freezes.isEmpty
             || planner.hasCamera
         let resumeTime = requestedSourceTime ?? currentSourceTime
         do {
             if needsComposition {
-                let processed = try planner.processed(project: project, from: 0, to: document.duration, includeAudio: true)
+                let key = topologyKey()
+                let existing = previewTimeline.flatMap { timeline in
+                    !forceItem && timeline.key == key && player.currentItem?.asset === timeline.processed.composition
+                        ? timeline.processed : nil
+                }
+                let processed = try existing ?? planner.processed(project: project, from: 0, to: document.duration,
+                                                                  includeAudio: true)
                 let composition = try planner.videoComposition(project: project, processed: processed,
                     options: previewOptions, onTrackReady: { [weak self] in self?.scheduleRebuild(item: false) })
-                if key != topology || !usesComposition || forceItem || player.currentItem == nil {
+                if existing == nil {
                     replaceItem(asset: processed.composition, composition: composition,
                                 mapping: VideoTimelineMapping(entries: processed.timeMap), resumeAt: resumeTime)
-                    usesComposition = true
-                    topology = key
+                    previewTimeline = (key, processed)
                 } else {
                     player.currentItem?.videoComposition = composition
                     refreshPausedFrame()
@@ -122,11 +132,10 @@ final class VideoEditorPlayback {
                                                                            sourceStart: 0, factor: 1)]
                 let composition = try planner.sourceComposition(project: project, track: track, timeMap: identity,
                     options: previewOptions, onTrackReady: { [weak self] in self?.scheduleRebuild(item: false) })
-                if usesComposition || forceItem || player.currentItem == nil {
+                if previewTimeline != nil || forceItem || player.currentItem == nil {
                     replaceItem(asset: document.asset, composition: composition,
                                 mapping: VideoTimelineMapping(entries: identity), resumeAt: resumeTime)
-                    usesComposition = false
-                    topology = key
+                    previewTimeline = nil
                 } else {
                     player.currentItem?.videoComposition = composition
                     refreshPausedFrame()

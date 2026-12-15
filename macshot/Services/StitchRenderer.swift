@@ -194,6 +194,9 @@ enum StitchRenderer {
     /// original crops keeps the color estimate independent of preview resolution.
     private static func backgroundSamples(_ pieces: [StitchPiece]) -> [BackgroundSample] {
         var samples: [BackgroundSample] = []
+        // Four channels with three bits each. Reuse the bins across all swatches.
+        var bins = Array(repeating: (count: 0, sum: SIMD4<Double>.zero), count: 4096)
+        var used: [Int] = []
         for piece in pieces {
             let size = piece.source.size
             let nx = max(1, min(16, Int(ceil(size.width / 128))))
@@ -221,20 +224,23 @@ enum StitchRenderer {
                 swatch.draw(crop, in: CGRect(x: 0, y: 0, width: swatch.width, height: swatch.height))
                 let pixels = data.assumingMemoryBound(to: UInt8.self)
                 // Quantize premultiplied RGBA, retaining source transparency in the fill.
-                var bins: [Int: (count: Int, sum: SIMD4<Double>)] = [:]
                 for i in 0..<(swatch.width * swatch.height) {
                     let c = SIMD4<Double>(Double(pixels[i * 4]), Double(pixels[i * 4 + 1]),
                                           Double(pixels[i * 4 + 2]), Double(pixels[i * 4 + 3]))
                     let key = (Int(c.x) >> 5) | ((Int(c.y) >> 5) << 3)
                         | ((Int(c.z) >> 5) << 6) | ((Int(c.w) >> 5) << 9)
-                    let old = bins[key] ?? (0, .zero)
-                    bins[key] = (old.count + 1, old.sum + c)
+                    if bins[key].count == 0 { used.append(key) }
+                    bins[key].count += 1
+                    bins[key].sum += c
                 }
                 // Stable tie breaking also makes noisy/photographic sources deterministic.
-                guard let winner = bins.keys.max(by: {
-                    let a = bins[$0]!.count, b = bins[$1]!.count
+                guard let winner = used.max(by: {
+                    let a = bins[$0].count, b = bins[$1].count
                     return a == b ? $0 > $1 : a < b
-                }), let bin = bins[winner] else { continue }
+                }) else { continue }
+                let bin = bins[winner]
+                for key in used { bins[key] = (0, .zero) }
+                used.removeAll(keepingCapacity: true)
                 samples.append(BackgroundSample(point: CGPoint(x: piece.origin.x + point.x,
                                                                y: piece.origin.y + point.y),
                                                 color: bin.sum / Double(bin.count)))
