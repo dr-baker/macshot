@@ -275,7 +275,10 @@ enum ImageEncoder {
             DispatchQueue.main.async {
                 guard !representations.isEmpty, clipboardGeneration.isCurrent(generation),
                       pasteboard.changeCount == changeCount else { completion?(false); return }
-                writeImagePasteboard(pasteboard, representations: representations)
+                guard writeImagePasteboard(pasteboard, representations: representations) else {
+                    completion?(false)
+                    return
+                }
                 os_log("published clipboard formats in %.2f ms", log: clipboardLog, type: .info,
                        (ProcessInfo.processInfo.systemUptime - requestStart) * 1000)
                 completion?(true)
@@ -360,13 +363,17 @@ enum ImageEncoder {
     static func writeImagePasteboard(
         _ pasteboard: NSPasteboard,
         representations: [(type: NSPasteboard.PasteboardType, data: Data)]
-    ) {
+    ) -> Bool {
+        guard representations.contains(where: { $0.type == .png }) else { return false }
         // declareTypes clears the pasteboard itself. A clearContents() before it
         // counts as a second change, and clipboard managers that watch
         // changeCount recorded every copy twice (#483).
         pasteboard.declareTypes(representations.map(\.type), owner: nil)
+        var wrotePNG = false
         for representation in representations {
-            pasteboard.setData(representation.data, forType: representation.type)
+            let accepted = pasteboard.setData(representation.data, forType: representation.type)
+            if representation.type == .png { wrotePNG = accepted }
         }
+        return wrotePNG
     }
 }

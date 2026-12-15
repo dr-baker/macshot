@@ -774,9 +774,15 @@ class DetachedEditorWindowController: NSObject, NSWindowDelegate {
         autoSaveToHistoryIfNeeded(save)
     }
 
-    /// Called by output actions (copy, save, etc.) to persist changes to history.
+    /// The output has already succeeded, even when history is disabled.
     private func autoSaveToHistoryIfNeeded(_ save: HistorySave) {
         screenshotNeverOutput = false
+        saveHistoryIfEnabled(save)
+    }
+
+    /// A pending copy or save can still fail. Only a successful history
+    /// write or output callback can mark an unsaved capture as safe to close.
+    private func saveHistoryIfEnabled(_ save: HistorySave) {
         guard ScreenshotHistory.shared.maxEntries > 0 else { return }
         saveToHistory(save)
     }
@@ -814,12 +820,16 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
     func overlayViewDidConfirm() {
         let requestStart = ProcessInfo.processInfo.systemUptime
         guard var save = captureHistorySave() else { return }
-        save.frozenImage = ImageEncoder.copyToClipboard(save.image, requestStart: requestStart)
-        playCopySound()
-        autoSaveToHistoryIfNeeded(save)
-        if UserDefaults.standard.bool(forKey: "closeEditorAfterCopy") {
-            window?.close()
+        let closeAfterCopy = UserDefaults.standard.bool(forKey: "closeEditorAfterCopy")
+        save.frozenImage = ImageEncoder.copyToClipboard(save.image, requestStart: requestStart) {
+            [weak self, revision = save.revision] success in
+            guard success, let self else { return }
+            self.screenshotNeverOutput = false
+            self.playCopySound()
+            guard closeAfterCopy, self.contentRevision == revision, self.window?.attachedSheet == nil else { return }
+            self.window?.close()
         }
+        saveHistoryIfEnabled(save)
         (NSApp.delegate as? AppDelegate)?.showFloatingThumbnail(image: save.image, annotationData: save.annotationData, historyEntryID: historyEntryID)
     }
 
@@ -884,17 +894,21 @@ extension DetachedEditorWindowController: OverlayViewDelegate {
 
         let mode = QuickCaptureMode.current
 
+        let didOutput: (Bool) -> Void = { [weak self] success in
+            if success { self?.screenshotNeverOutput = false }
+        }
         if mode.shouldCopyImage {
-            save.frozenImage = ImageEncoder.copyToClipboard(save.image)
+            save.frozenImage = ImageEncoder.copyToClipboard(save.image, completion: didOutput)
         }
         if mode.shouldSave {
             ImageSaveService.saveToConfiguredFolder(
                 save.image,
                 sheetWindow: window,
-                copyPathToClipboard: mode.copyPathOverride)
+                copyPathToClipboard: mode.copyPathOverride,
+                completion: didOutput)
         }
         playCopySound()
-        autoSaveToHistoryIfNeeded(save)
+        saveHistoryIfEnabled(save)
         (NSApp.delegate as? AppDelegate)?.showFloatingThumbnail(image: save.image, annotationData: save.annotationData, historyEntryID: historyEntryID)
     }
 

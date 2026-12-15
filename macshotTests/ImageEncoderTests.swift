@@ -190,7 +190,9 @@ final class ImageEncoderTests: XCTestCase {
         defer { pasteboard.releaseGlobally() }
         pasteboard.setString("stale", forType: .string)
         let changeCount = pasteboard.changeCount
-        ImageEncoder.writeImagePasteboard(pasteboard, representations: representations)
+        XCTAssertFalse(ImageEncoder.writeImagePasteboard(pasteboard, representations: representations.filter { $0.type != .png }))
+        XCTAssertEqual(pasteboard.string(forType: .string), "stale")
+        XCTAssertTrue(ImageEncoder.writeImagePasteboard(pasteboard, representations: representations))
         XCTAssertEqual(pasteboard.changeCount, changeCount + 1, "one copy is one clipboard change (#483)")
         XCTAssertNil(pasteboard.string(forType: .string), "the previous contents are cleared")
         // AppKit adds legacy aliases (e.g. "Apple PNG pasteboard type"); the UTIs keep our order.
