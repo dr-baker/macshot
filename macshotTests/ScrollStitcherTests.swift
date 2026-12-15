@@ -1,4 +1,4 @@
-import CoreGraphics
+import AppKit
 import XCTest
 
 /// End to end without a screen: frames of a synthetic page at a sequence of
@@ -9,6 +9,14 @@ import XCTest
 final class ScrollStitcherTests: XCTestCase {
 
     private let width = 360, height = 300
+
+    private func completed(_ stitcher: ScrollStitcher, file: StaticString = #filePath, line: UInt = #line) -> CGImage {
+        guard let result = stitcher.finish() else {
+            XCTFail("Could not render the final image", file: file, line: line)
+            return stitcher.image
+        }
+        return result
+    }
 
     /// Page rows drawn into a context whose top-left is page row `scroll`.
     private func drawPage(_ context: CGContext, scroll: Int, height: Int, columns: Range<Int>? = nil) {
@@ -48,7 +56,7 @@ final class ScrollStitcherTests: XCTestCase {
         for position in positions.dropFirst() {
             stitcher.add(image(height: height) { frame($0, position) })
         }
-        return stitcher.finish()
+        return completed(stitcher)
     }
 
     /// Bytes of rows `rows` and columns `columns`, for exact comparison.
@@ -239,7 +247,7 @@ final class ScrollStitcherTests: XCTestCase {
                 box(context, rise: rise)
             })
         }
-        let stitched = stitcher.finish()
+        let stitched = completed(stitcher)
         let total = height + path.last!
         XCTAssertEqual(stitched.height, total)
         let expected = image(height: total) { self.drawPage($0, scroll: 0, height: total) }
@@ -285,7 +293,7 @@ final class ScrollStitcherTests: XCTestCase {
                 arrow(context, hand: index % 2 == 1)
             }, pointer: pointer.insetBy(dx: -6, dy: -6))
         }
-        let stitched = stitcher.finish()
+        let stitched = completed(stitcher)
         let total = height + path.last!
         XCTAssertEqual(stitched.height, total)
         let expected = image(height: total) { self.drawPage($0, scroll: 0, height: total) }
@@ -312,7 +320,7 @@ final class ScrollStitcherTests: XCTestCase {
                 context.fill(pointer)
             }, pointer: pointer.insetBy(dx: -6, dy: -6))
         }
-        let stitched = stitcher.finish()
+        let stitched = completed(stitcher)
         let total = height + positions.last!
         XCTAssertEqual(stitched.height, total)
         let expected = image(height: total) { self.drawPage($0, scroll: 0, height: total, columns: feed) }
@@ -346,7 +354,7 @@ final class ScrollStitcherTests: XCTestCase {
                 chrome(context)
             }, pointer: pointer)
         }
-        XCTAssertGreaterThanOrEqual(stitcher.finish().height, height)
+        XCTAssertGreaterThanOrEqual(completed(stitcher).height, height)
     }
 
     /// Under a tall held-back panel the rows that follow the scroll can
@@ -375,7 +383,7 @@ final class ScrollStitcherTests: XCTestCase {
                 arrow(context)
             }, pointer: pointer.insetBy(dx: -6, dy: -6))
         }
-        let stitched = stitcher.finish()
+        let stitched = completed(stitcher)
         let total = height + path.last!
         XCTAssertEqual(stitched.height, total)
         let expected = image(height: total) { self.drawPage($0, scroll: 0, height: total) }
@@ -391,5 +399,124 @@ final class ScrollStitcherTests: XCTestCase {
             context.fill(CGRect(x: 20, y: self.height - 26, width: 100, height: 10))
         }
         XCTAssertEqual(stitched.height, height + 120)
+    }
+
+    func testAppendAndFooterCanCrossTheBufferLimit() throws {
+        func frame(_ top: Int) -> CGImage {
+            image(height: height) { context in
+                self.drawPage(context, scroll: top, height: self.height)
+                context.setFillColor(CGColor(gray: 0.15, alpha: 1))
+                context.fill(CGRect(x: 0, y: self.height - 60, width: self.width, height: 60))
+                context.setFillColor(CGColor(gray: 0.95, alpha: 1))
+                context.fill(CGRect(x: 80, y: self.height - 44, width: 140, height: 24))
+            }
+        }
+        let first = frame(0), second = frame(60), overLimit = frame(120)
+        let reference = ScrollStitcher(firstFrame: first)
+        XCTAssertEqual(reference.add(second), .appended)
+        XCTAssertEqual(reference.add(overLimit), .appended)
+        let expected = try XCTUnwrap(reference.finish())
+        XCTAssertEqual(expected.height, 420)
+        // Switch to Quartz at the first append, second append or footer.
+        for rows in [280, 320, 380, 420] {
+            let capture = ScrollStitcher(firstFrame: first, bufferByteLimit: width * 4 * rows)
+            XCTAssertEqual(capture.add(second), .appended)
+            let preview = capture.image
+            let before = pixels(preview, rows: 0..<preview.height)
+            XCTAssertEqual(capture.add(overLimit), .appended)
+            XCTAssertEqual(capture.appendedStrips, 2)
+            let result = try XCTUnwrap(capture.finish())
+            XCTAssertEqual(result.height, expected.height)
+            assertSameRows(result, expected, rows: 0..<expected.height)
+            XCTAssertTrue(capture.finish() === result)
+            XCTAssertTrue(pixels(preview, rows: 0..<preview.height) == before)
+        }
+    }
+
+    func testLargeImageLayoutAndBufferBounds() throws {
+        let large = try XCTUnwrap(ScrollBitmapLayout(width: 3840, height: 99_900, appending: 100))
+        XCTAssertEqual(large.stride, 15_360)
+        XCTAssertEqual(large.height, 100_000)
+        XCTAssertEqual(large.bytes, 1_536_000_000)
+        XCTAssertNil(large.bufferCapacity(used: 99_900 * large.stride, byteLimit: Int.max))
+        let last = try XCTUnwrap(ScrollBitmapLayout(width: 3840, height: 69_904, appending: 1))
+        let used = 69_904 * last.stride
+        XCTAssertEqual(last.bufferCapacity(used: used, byteLimit: Int.max), 1 << 30)
+        XCTAssertEqual(last.bufferCapacity(used: used, byteLimit: last.bytes), last.bytes)
+        XCTAssertNil(last.bufferCapacity(used: used, byteLimit: last.bytes - 1))
+        XCTAssertNil(ScrollBitmapLayout(width: Int.max, height: 1, appending: 1))
+        XCTAssertNil(ScrollBitmapLayout(width: 1, height: Int.max, appending: 1))
+        XCTAssertNil(ScrollBitmapLayout(width: 2, height: 1, appending: Int.max / 8))
+    }
+
+    func testManualCaptureCanRealignAfterRepeatedMisses() throws {
+        func frame(_ top: Int) -> CGImage {
+            image(height: height) { self.drawPage($0, scroll: top, height: self.height) }
+        }
+        let first = frame(0)
+        let blank = image(height: height) { _ in }
+        let capture = ScrollStitcher(firstFrame: first)
+        for _ in 0..<12 { XCTAssertEqual(capture.add(blank), .noMatch) }
+        XCTAssertTrue(capture.image === first)
+        XCTAssertEqual(capture.add(frame(60)), .appended)
+        let result = try XCTUnwrap(capture.finish())
+        let expected = image(height: height + 60) { self.drawPage($0, scroll: 0, height: self.height + 60) }
+        XCTAssertEqual(result.height, expected.height)
+        assertSameRows(result, expected, rows: 0..<expected.height)
+    }
+
+    func testInterruptionReturnsAnUnsavedPartialAtOriginalScale() throws {
+        let first = image(height: height) { self.drawPage($0, scroll: 0, height: self.height) }
+        for scale: CGFloat in [1, 2] {
+            let capture = ScrollStitcher(firstFrame: first)
+            let result = ScrollCaptureController.finish(capture, scale: scale, interruption: "Stopped")
+            guard case .incomplete(let partial, "Stopped"?, false) = result else {
+                return XCTFail("An interruption must bypass ordinary delivery")
+            }
+            XCTAssertEqual(partial.size, CGSize(width: CGFloat(width) / scale, height: CGFloat(height) / scale))
+            let pixels = try XCTUnwrap(partial.cgImage(forProposedRect: nil, context: nil, hints: nil))
+            XCTAssertEqual(pixels.width, width)
+            XCTAssertEqual(pixels.height, height)
+            assertSameRows(pixels, first, rows: 0..<height)
+        }
+    }
+
+    func testTallPartialKeepsNativeRowsThroughEditorAndPNGExport() throws {
+        // Exercise the configured height without requiring a multi-GB fixture.
+        let width = 32, height = 100_000
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.setFillColor(CGColor(gray: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width, height: 1))
+        let frame = try XCTUnwrap(context.makeImage())
+        let capture = ScrollStitcher(firstFrame: frame)
+        let result = ScrollCaptureController.finish(capture, scale: 2, interruption: "Interrupted")
+        guard case .incomplete(let partial, _, false) = result else { return XCTFail("Missing partial") }
+        let view = EditorView()
+        view.screenshotImage = partial
+        view.layoutEditorDocument(forImageSize: partial.size)
+        view.applySelection(CGRect(origin: .zero, size: partial.size))
+        view.beautifyEnabled = false
+        let output = try XCTUnwrap(view.captureSelectedRegion())
+        try withDefaults(["imageFormat": "png", "downscaleRetina": false]) {
+            let prepared = try ImageEncoder.PreparedImage(output)
+            let saved = try XCTUnwrap(prepared.encode())
+            let copied = try XCTUnwrap(ImageEncoder.encodeClipboardPNG(prepared.image.pixels))
+            for data in [saved, copied] {
+                let source = try XCTUnwrap(CGImageSourceCreateWithData(data as CFData, nil))
+                let decoded = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+                XCTAssertEqual(decoded.width, width)
+                XCTAssertEqual(decoded.height, height)
+                let raster = try HistoryImageSnapshot.Image.render(decoded, width: width, height: height)
+                let bytes = try XCTUnwrap(raster.dataProvider?.data)
+                let pixels = try XCTUnwrap(CFDataGetBytePtr(bytes))
+                XCTAssertEqual(pixels[0], 255)
+                XCTAssertEqual(pixels[(height - 2) * raster.bytesPerRow], 255)
+                XCTAssertEqual(pixels[(height - 1) * raster.bytesPerRow], 0)
+            }
+        }
     }
 }

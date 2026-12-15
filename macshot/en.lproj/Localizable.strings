@@ -1168,3 +1168,9 @@
 "The project's image could not be read." = "The project's image could not be read.";
 "This line is %d px long. How long is it in real life?" = "This line is %d px long. How long is it in real life?";
 "e.g. 90 mm or 3 1/2 in" = "e.g. 90 mm or 3 1/2 in";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Scroll capture is incomplete";
+"Macshot could not add the next section." = "Macshot could not add the next section.";
+"The bottom of the last frame is missing." = "The bottom of the last frame is missing.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Nothing was saved or copied. You can review the captured portion in the editor.";

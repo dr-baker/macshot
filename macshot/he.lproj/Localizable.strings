@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "החזר לערימה כשהעורך נסגר";
 "  Click on preview:" = "  לחיצה על התצוגה המקדימה:";
 "  When opened in Editor:" = "  בעת פתיחה בעורך:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "צילום הגלילה חלקי";
+"Macshot could not add the next section." = "לא ניתן היה להוסיף את המקטע הבא ב-Macshot.";
+"The bottom of the last frame is missing." = "החלק התחתון של התמונה האחרונה חסר.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "דבר לא נשמר או הועתק. אפשר לבדוק את החלק שצולם בעורך.";

@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "Повернути в стос після закриття редактора";
 "  Click on preview:" = "  Клік по превʼю:";
 "  When opened in Editor:" = "  Під час редагування:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Знімок із прокручуванням неповний";
+"Macshot could not add the next section." = "Macshot не вдалося додати наступну частину.";
+"The bottom of the last frame is missing." = "Бракує нижньої частини останнього кадру.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Нічого не збережено й не скопійовано. Отриману частину знімка можна перевірити в редакторі.";

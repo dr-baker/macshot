@@ -1167,3 +1167,9 @@
 "Return to stack when editor closes" = "エディタを閉じたらスタックに戻す";
 "  Click on preview:" = "  プレビューをクリック:";
 "  When opened in Editor:" = "  エディタで開いたとき:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "スクロールキャプチャが未完了です";
+"Macshot could not add the next section." = "Macshotは次の部分を追加できませんでした。";
+"The bottom of the last frame is missing." = "最後のフレームの下部が欠けています。";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "保存もコピーもされていません。キャプチャした部分はエディタで確認できます。";

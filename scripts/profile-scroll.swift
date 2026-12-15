@@ -82,7 +82,7 @@ struct ScrollProfile {
             let stitchStart = DispatchTime.now().uptimeNanoseconds
             let stitcher = ScrollStitcher(firstFrame: first)
             let outcome = stitcher.add(second)
-            let output = stitcher.finish()
+            guard let output = stitcher.finish() else { preconditionFailure("Could not finish scroll capture") }
             let stitchTime = elapsed(since: stitchStart)
             precondition(outcome == .appended && output.height == original.height && pixelDigest(output) == expected,
                          "stitched pixels differ from original")

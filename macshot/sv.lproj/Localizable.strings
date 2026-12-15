@@ -1166,3 +1166,9 @@
 "Return to stack when editor closes" = "Tillbaka till stapeln när redigeraren stängs";
 "  Click on preview:" = "  Klick på förhandsvisning:";
 "  When opened in Editor:" = "  När den öppnas i redigeraren:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Rullningsbilden är ofullständig";
+"Macshot could not add the next section." = "Macshot kunde inte lägga till nästa avsnitt.";
+"The bottom of the last frame is missing." = "Den nedre delen av den sista bilden saknas.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Inget sparades eller kopierades. Du kan granska den infångade delen i redigeraren.";

@@ -1169,3 +1169,9 @@
 "Return to stack when editor closes" = "편집기를 닫으면 스택으로 복귀";
 "  Click on preview:" = "  미리보기 클릭 시:";
 "  When opened in Editor:" = "  편집기에서 열 때:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "스크롤 캡처가 완료되지 않았습니다";
+"Macshot could not add the next section." = "Macshot이 다음 부분을 추가하지 못했습니다.";
+"The bottom of the last frame is missing." = "마지막 프레임의 하단이 누락되었습니다.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "저장되거나 복사된 내용이 없습니다. 캡처된 부분은 편집기에서 확인할 수 있습니다.";

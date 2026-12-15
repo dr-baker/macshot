@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "Врати у гомилу након затварања уређивача";
 "  Click on preview:" = "  Клик на преглед:";
 "  When opened in Editor:" = "  При отварању у уређивачу:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "Снимак са померањем није потпун";
+"Macshot could not add the next section." = "Macshot није могао да дода следећи део.";
+"The bottom of the last frame is missing." = "Недостаје доњи део последњег кадра.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "Ништа није сачувано ни копирано. Снимљени део можете прегледати у уређивачу.";

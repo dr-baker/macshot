@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "بازگشت به پشته پس از بستن ویرایشگر";
 "  Click on preview:" = "  کلیک روی پیش‌نمایش:";
 "  When opened in Editor:" = "  هنگام باز شدن در ویرایشگر:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "تصویربرداری پیمایشی ناقص است";
+"Macshot could not add the next section." = "Macshot نتوانست بخش بعدی را اضافه کند.";
+"The bottom of the last frame is missing." = "قسمت پایین آخرین فریم موجود نیست.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "چیزی ذخیره یا کپی نشد. می‌توانید بخش ثبت‌شده را در ویرایشگر بررسی کنید.";

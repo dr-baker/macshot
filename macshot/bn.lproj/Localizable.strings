@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "এডিটর বন্ধ হলে স্ট্যাকে ফেরান";
 "  Click on preview:" = "  প্রিভিউতে ক্লিক:";
 "  When opened in Editor:" = "  এডিটরে খোলার সময়:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "স্ক্রল করে তোলা ছবি অসম্পূর্ণ";
+"Macshot could not add the next section." = "Macshot পরবর্তী অংশটি যোগ করতে পারেনি।";
+"The bottom of the last frame is missing." = "শেষ ফ্রেমের নিচের অংশটি নেই।";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "কিছুই সংরক্ষণ বা কপি করা হয়নি। আপনি সম্পাদকে তোলা অংশটি দেখে নিতে পারেন।";

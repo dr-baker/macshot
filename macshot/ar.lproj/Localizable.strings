@@ -1171,3 +1171,9 @@
 "Return to stack when editor closes" = "إعادة إلى المكدس عند إغلاق المحرر";
 "  Click on preview:" = "  النقر على المعاينة:";
 "  When opened in Editor:" = "  عند الفتح في المحرر:";
+
+/* Scroll capture recovery */
+"Scroll capture is incomplete" = "لقطة التمرير غير مكتملة";
+"Macshot could not add the next section." = "تعذّر على Macshot إضافة الجزء التالي.";
+"The bottom of the last frame is missing." = "الجزء السفلي من الإطار الأخير مفقود.";
+"Nothing was saved or copied. You can review the captured portion in the editor." = "لم يتم حفظ أي شيء أو نسخه. يمكنك مراجعة الجزء الملتقط في المحرر.";
