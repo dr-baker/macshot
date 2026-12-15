@@ -242,6 +242,40 @@ final class RecoveryCensorTests: XCTestCase {
         }
     }
 
+    func testEraseAtPointResolutionIgnoresCoveredTileEdgeColumn() throws {
+        let bounds = CGRect(x: -120, y: 40, width: 160, height: 90)
+        let rect = CGRect(x: bounds.minX, y: bounds.minY + 20, width: 80, height: 32)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 160, height: 90, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        func erased() throws -> Data {
+            let source = NSImage(cgImage: try XCTUnwrap(context.makeImage()), size: bounds.size)
+            let a = mark(rect, mode: .erase, source: source, bounds: bounds)
+            return try bytes(XCTUnwrap(a.bakedBlurNSImage))
+        }
+        context.setFillColor(gray: 1, alpha: 1)
+        context.fill(CGRect(origin: .zero, size: bounds.size))
+        let white = try erased()
+        context.setFillColor(gray: 0, alpha: 1)
+        context.fill(CGRect(x: 0, y: 20, width: 1, height: 32))
+        XCTAssertEqual(try erased(), white)
+    }
+
+    func testPriorEraseDoesNotChangeFractionalFilterSamples() throws {
+        let bounds = CGRect(x: 0, y: 0, width: 224, height: 128)
+        let rect = CGRect(x: 20.4, y: 19.75, width: 183.62, height: 23.33)
+        for mode in [CensorMode.blur, .pixelate] {
+            let fresh = try fixture(bounds.size, scale: 2)
+            let reused = try fixture(bounds.size, scale: 2)
+            let erased = mark(bounds.insetBy(dx: 20, dy: 20), mode: .erase, source: reused, bounds: bounds)
+            XCTAssertNotNil(erased.bakedBlurNSImage)
+            let expected = mark(rect, mode: mode, source: fresh, bounds: bounds)
+            let result = mark(rect, mode: mode, source: reused, bounds: bounds)
+            XCTAssertEqual(try XCTUnwrap(result.toCodable().bakedBlurPNG),
+                           try XCTUnwrap(expected.toCodable().bakedBlurPNG))
+        }
+    }
+
     func testOverlappingCensorsSurviveNudgeUndoAndEditableReloadOnP3() throws {
         let bounds = CGRect(x: 0, y: 0, width: 200, height: 90)
         let p3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
