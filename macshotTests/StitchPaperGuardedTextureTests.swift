@@ -4,7 +4,7 @@ import XCTest
 @MainActor
 final class StitchPaperGuardedTextureTests: XCTestCase {
     func testAnimationFallbackBoundsRetainedStripsAndKeepsEveryFace() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion disables this animation")
         let pixels = try XCTUnwrap(ImageProbe.solidImage(width: 2400, height: 64)
             .cgImage(forProposedRect: nil, context: nil, hints: nil))
         var document = StitchDocument(pieces: [StitchPiece(image: pixels)])

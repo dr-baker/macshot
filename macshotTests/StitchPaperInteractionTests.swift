@@ -30,7 +30,7 @@ final class StitchPaperInteractionTests: XCTestCase {
     }
 
     func testExpansionAnimationKeepsPhysicalSizeAndSkipsAnInsufficientBackdrop() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion disables this animation")
         let pixels = try XCTUnwrap(ImageProbe.solidImage(width: 600, height: 240)
             .cgImage(forProposedRect: nil, context: nil, hints: nil))
         var document = StitchDocument(pieces: [StitchPiece(image: pixels)])
