@@ -1022,9 +1022,8 @@ final class StitchEditorController: NSObject {
             let bounds = snapshot.bounds
             let scale = min(1, sqrt(16_000_000 / max(1, bounds.width * bounds.height)))
             let result = autoreleasepool {
-                (StitchRenderer.render(snapshot, maximumPreviewDimension: max(bounds.width, bounds.height) * scale,
-                    protectedRegions: protection),
-                 StitchRenderer.renderBackground(snapshot, maximumPreviewDimension: max(bounds.width, bounds.height) * scale))
+                StitchRenderer.renderPreview(snapshot, maximumPreviewDimension: max(bounds.width, bounds.height) * scale,
+                    protectedRegions: protection, isCancelled: { cancellation.isCancelled })
             }
             guard !cancellation.isCancelled else { return }
             DispatchQueue.main.async { [weak self] in
