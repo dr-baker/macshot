@@ -136,7 +136,7 @@ final class StitchAccordionTests: XCTestCase {
     }
 
     func testLayerAnimationDisplaysConnectedMeshSamplesAndDepthRanksOnOneTimeline() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion disables this animation")
         for axis in [StitchAxis.horizontal, .vertical] {
             let document = try fixture(axis: axis, color: .white)
             let texture = try XCTUnwrap(StitchRenderer.render(document))
@@ -262,7 +262,7 @@ final class StitchAccordionTests: XCTestCase {
     }
 
     func testAnimatedLightingMultipliesDarkPixelsAndPreservesSourceAlpha() throws {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        try XCTSkipIf(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, "Reduce Motion disables this animation")
         let source = ImageProbe.solidImage(width: 12, height: 12,
             color: NSColor(srgbRed: 0.12, green: 0.2, blue: 0.3, alpha: 0.5).cgColor)
         let pixels = try XCTUnwrap(source.cgImage(forProposedRect: nil, context: nil, hints: nil))

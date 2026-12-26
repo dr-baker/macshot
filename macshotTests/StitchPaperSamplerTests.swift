@@ -626,7 +626,7 @@ final class StitchPaperSamplerTests: XCTestCase {
     func testOptionalLocalPaperFixtures() throws {
         let environment = ProcessInfo.processInfo.environment
         let directory = environment["MACSHOT_SEAM_PREVIEW_DIR"] ?? environment["TEST_RUNNER_MACSHOT_SEAM_PREVIEW_DIR"]
-        guard let directory else { return }
+        guard let directory else { throw XCTSkip("Set MACSHOT_SEAM_PREVIEW_DIR to export previews") }
         let colors = [SIMD4<UInt8>(240, 236, 225, 255), SIMD4(28, 32, 40, 255), SIMD4(50, 101, 83, 255)]
         for axis in [StitchAxis.horizontal, .vertical] {
             let source = image(width: 768, height: 768) { x, y in
@@ -651,7 +651,9 @@ final class StitchPaperSamplerTests: XCTestCase {
     func testOptionalDominantBackgroundTearFixtures() throws {
         let environment = ProcessInfo.processInfo.environment
         guard let directory = environment["MACSHOT_SEAM_PREVIEW_DIR"]
-            ?? environment["TEST_RUNNER_MACSHOT_SEAM_PREVIEW_DIR"] else { return }
+            ?? environment["TEST_RUNNER_MACSHOT_SEAM_PREVIEW_DIR"] else {
+            throw XCTSkip("Set MACSHOT_SEAM_PREVIEW_DIR to export previews")
+        }
         for dark in [true, false] {
             let background = NSColor(srgbRed: dark ? 24 / 255.0 : 0.95,
                 green: dark ? 24 / 255.0 : 0.94, blue: dark ? 24 / 255.0 : 0.92, alpha: 1)
