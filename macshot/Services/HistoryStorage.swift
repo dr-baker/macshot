@@ -153,7 +153,7 @@ final class HistoryStorage: @unchecked Sendable {
             let transaction = try AtomicMediaSave(destinationURL: directory.appendingPathComponent("index.json"))
             try JSONEncoder().encode(next).write(to: transaction.stagingURL)
             try transaction.commit(beforePublish: beforeIndexPublication)
-            var obsolete = records.filter { old in !next.contains { $0.id == old.id && $0.revision == old.revision } }
+            var obsolete = Self.obsoleteRecords(records, retaining: next)
                 .flatMap { record -> [URL] in
                     if record.revision != nil { return [record.url(in: directory).deletingLastPathComponent()] }
                     return ["", "_thumb.png", "_preview.png", "_raw.png", "_annotations.json", "_edit.json"]
@@ -168,6 +168,22 @@ final class HistoryStorage: @unchecked Sendable {
             if let staged { try? FileManager.default.removeItem(at: staged) }
             throw error
         }
+    }
+
+    nonisolated private struct Version: Hashable {
+        let id: String
+        let revision: String?
+
+        init(_ record: HistoryRecord) {
+            id = record.id
+            revision = record.revision
+        }
+    }
+
+    nonisolated static func obsoleteRecords(_ previous: [HistoryRecord], retaining current: [HistoryRecord]) -> [HistoryRecord] {
+        // Legacy flat files have a nil revision. An edit keeps the ID but replaces its files.
+        let retained = Set(current.lazy.map(Version.init))
+        return previous.filter { !retained.contains(Version($0)) }
     }
 
     nonisolated static func ordered(_ records: [HistoryRecord], byEdit: Bool) -> [HistoryRecord] {
