@@ -143,6 +143,9 @@ enum StitchPaperSampler {
         let plans: [JoinPlan]
         let pieces: [StitchPiece]
         let resolution: CGFloat
+        // Both sides of every join sample sequentially within this run.
+        // Reuse one histogram without retaining pixels in the snapshot.
+        var histogram = Histogram()
         private var sources: [Int: CGImage] = [:]
         private var unavailableSources: Set<Int> = []
         private(set) var rasterPixelCount = 0
@@ -288,7 +291,7 @@ enum StitchPaperSampler {
                 }
                 guard let strip = foreground[index] else { continue }
                 let local = patch.intersection(candidate.rect)
-                let neighborhood = strip.neighborhood(in: local)
+                let neighborhood = strip.neighborhood(in: local, histogram: &sampling.histogram)
                 // Clear overlays fall through to the underlying sheet's broader
                 // neighborhood. Partial alpha reveals the visible layers below.
                 guard neighborhood.color.w > 0 else { continue }
@@ -298,7 +301,7 @@ enum StitchPaperSampler {
                     if let strip = sampling.raster(for: candidate, composite: true) { composites[key] = strip }
                     else { unavailableComposites.insert(key) }
                 }
-                return composites[key]?.neighborhood(in: local).color ?? .zero
+                return composites[key]?.neighborhood(in: local, histogram: &sampling.histogram).color ?? .zero
             }
             return .zero
         }
@@ -310,13 +313,19 @@ enum StitchPaperSampler {
         static let empty = Neighborhood(color: .zero, isOpaque: false)
     }
 
+    private struct Histogram {
+        // Four 3-bit channels. Only clear the bins touched by this window.
+        var bins = Array(repeating: (count: 0, sum: SIMD4<Double>.zero), count: 4096)
+        var used: [Int] = []
+    }
+
     private final class EdgeStrip {
         let rect: CGRect
         let context: CGContext
 
         init(rect: CGRect, context: CGContext) { self.rect = rect; self.context = context }
 
-        func neighborhood(in window: CGRect) -> Neighborhood {
+        func neighborhood(in window: CGRect, histogram: inout Histogram) -> Neighborhood {
             let local = rect.intersection(window)
             guard !local.isNull, local.width > 0, local.height > 0,
                   let data = context.data else { return .empty }
@@ -327,11 +336,11 @@ enum StitchPaperSampler {
             let maxY = min(context.height, Int(ceil((local.maxY - rect.minY) * scaleY)))
             guard minX < maxX, minY < maxY else { return .empty }
             let pixels = data.assumingMemoryBound(to: UInt8.self)
-            var bins: [Int: (count: Int, sum: SIMD4<Double>)] = [:]
+            let stride = context.bytesPerRow
             var sum = SIMD4<Double>.zero, count = 0, opaque = true
             for y in minY..<maxY {
                 for x in minX..<maxX {
-                    let i = y * context.bytesPerRow + x * 4
+                    let i = y * stride + x * 4
                     let c = SIMD4<Double>(Double(pixels[i]), Double(pixels[i + 1]),
                                           Double(pixels[i + 2]), Double(pixels[i + 3])) / 255
                     if c.w < 1 { opaque = false }
@@ -340,15 +349,19 @@ enum StitchPaperSampler {
                     guard c.w > 0 else { continue }
                     let key = (Int(pixels[i]) >> 5) | ((Int(pixels[i + 1]) >> 5) << 3)
                         | ((Int(pixels[i + 2]) >> 5) << 6) | ((Int(pixels[i + 3]) >> 5) << 9)
-                    let old = bins[key] ?? (0, .zero)
-                    bins[key] = (old.count + 1, old.sum + c)
+                    if histogram.bins[key].count == 0 { histogram.used.append(key) }
+                    histogram.bins[key].count += 1
+                    histogram.bins[key].sum += c
                     sum += c; count += 1
                 }
             }
-            guard count > 0, let winner = bins.keys.max(by: {
-                let a = bins[$0]!.count, b = bins[$1]!.count
+            guard count > 0, let winner = histogram.used.max(by: {
+                let a = histogram.bins[$0].count, b = histogram.bins[$1].count
                 return a == b ? $0 > $1 : a < b
-            }), let bin = bins[winner] else { return .empty }
+            }) else { return .empty }
+            let bin = histogram.bins[winner]
+            for key in histogram.used { histogram.bins[key] = (0, .zero) }
+            histogram.used.removeAll(keepingCapacity: true)
             // Flat backgrounds use their dominant bin. Photos and gradients
             // with low confidence use the local mean in premultiplied space.
             let confidence = min(1, max(0, (Double(bin.count) / Double(count) - 0.05) / 0.2))
