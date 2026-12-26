@@ -75,20 +75,25 @@ jobs:
       - name: Summarize failures
         if: always()
         run: |
-          [ -d TestResults.xcresult ] || exit 0
-          xcrun xcresulttool get test-results summary --path TestResults.xcresult --format json 2>/dev/null \
+          for bundle in TestResults.xcresult OfflineTestResults.xcresult; do
+            [ -d "$bundle" ] || continue
+            variant=Normal
+            if [ "$bundle" = OfflineTestResults.xcresult ]; then variant=Offline; fi
+            echo "## $variant tests" >> "$GITHUB_STEP_SUMMARY"
+            xcrun xcresulttool get test-results summary --path "$bundle" --format json 2>/dev/null \
             | python3 -c '
           import json, sys
           try:
               d = json.load(sys.stdin)
           except Exception:
               sys.exit(0)
-          print("## Tests: %d passed, %d failed, %d skipped" % (
+          print("%d passed, %d failed, %d skipped" % (
               d.get("passedTests", 0), d.get("failedTests", 0), d.get("skippedTests", 0)))
           for t in d.get("testFailures", []):
               print("\n**FAIL** `%s`" % t.get("testName", ""))
               print("```\n%s\n```" % (t.get("failureText") or "").strip())
           ' >> "$GITHUB_STEP_SUMMARY"
+          done
 
       - name: Upload test results
         if: failure()
