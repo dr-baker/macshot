@@ -27,6 +27,30 @@ final class StitchLayoutAndBackgroundTests: XCTestCase {
         Array(data[(y * width + x) * 4..<(y * width + x + 1) * 4])
     }
 
+    func testPreviewMatchesSeparateLayersAndDiscardsCancelledWork() throws {
+        var document = StitchDocument(pieces: [
+            StitchPiece(image: image(192, 96, alpha: 120), origin: CGPoint(x: -3.25, y: 0)),
+            StitchPiece(image: image(200, 96), origin: CGPoint(x: 42.5, y: 96))
+        ])
+        document.style.transition = .fold
+        let mask = [CGRect(x: 95, y: 70, width: 32, height: 60)]
+        for background in [StitchBackground.automatic, .transparent, .color(.black)] {
+            document.background = background
+            for size: CGFloat in [103, 512] {
+                let pair = StitchRenderer.renderPreview(document, maximumPreviewDimension: size,
+                    protectedRegions: mask, isCancelled: { false })
+                let composite = StitchRenderer.render(document, maximumPreviewDimension: size, protectedRegions: mask)
+                let gaps = StitchRenderer.renderBackground(document, maximumPreviewDimension: size)
+                XCTAssertEqual(bytes(try XCTUnwrap(pair.0)), bytes(try XCTUnwrap(composite)))
+                XCTAssertEqual(bytes(try XCTUnwrap(pair.1)), bytes(try XCTUnwrap(gaps)))
+            }
+        }
+        let cancelled = StitchRenderer.renderPreview(document, maximumPreviewDimension: 103,
+            protectedRegions: mask, isCancelled: { true })
+        XCTAssertNil(cancelled.0)
+        XCTAssertNil(cancelled.1)
+    }
+
     func testAutomaticFillPreservesSourcesAndMatchesBackgroundLayer() throws {
         var cropped = StitchPiece(image: image(9, 8), origin: CGPoint(x: -3, y: 1))
         cropped.source = CGRect(x: 2, y: 1, width: 4, height: 5)

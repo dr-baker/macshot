@@ -106,6 +106,12 @@ enum StitchRenderer {
     /// transparent, allowing the canvas to draw unchanged source pieces over this layer.
     static func renderBackground(_ document: StitchDocument,
                                  maximumPreviewDimension: CGFloat? = nil) -> CGImage? {
+        var field = [SIMD4<Double>]()
+        return renderBackground(document, maximumPreviewDimension: maximumPreviewDimension, field: &field)
+    }
+
+    private static func renderBackground(_ document: StitchDocument, maximumPreviewDimension: CGFloat?,
+                                         field: inout [SIMD4<Double>]) -> CGImage? {
         guard document.canRender else { return nil }
         let bounds = document.bounds.integral
         let requested = maximumPreviewDimension ?? max(bounds.width, bounds.height)
@@ -114,7 +120,7 @@ enum StitchRenderer {
         let width = max(1, Int(ceil(bounds.width * scale)))
         let height = max(1, Int(ceil(bounds.height * scale)))
         guard let background = bitmap(width: width, height: height) else { return nil }
-        fillBackground(document, destination: background, bounds: bounds, scale: scale)
+        fillBackground(document, destination: background, bounds: bounds, scale: scale, field: &field)
         return background.makeImage()
     }
 
@@ -252,7 +258,8 @@ enum StitchRenderer {
     /// Interpolate a bounded, low-frequency field of dominant neighboring colors. A coarse
     /// field deliberately cannot reproduce a text baseline or a one-pixel border as a stripe.
     /// Only uncovered pixels are written; captured pixels (including alpha) stay untouched.
-    private static func fillBackground(_ document: StitchDocument, destination: CGContext, bounds: CGRect, scale: CGFloat) {
+    private static func fillBackground(_ document: StitchDocument, destination: CGContext, bounds: CGRect,
+                                       scale: CGFloat, field: inout [SIMD4<Double>]) {
         if case .transparent = document.background { return }
         guard let outputData = destination.data else { return }
         let width = destination.width, height = destination.height
@@ -268,10 +275,10 @@ enum StitchRenderer {
         }
         let columns = max(2, min(65, Int(ceil(bounds.width / 64)) + 1))
         let rows = max(2, min(65, Int(ceil(bounds.height / 64)) + 1))
-        var field = [SIMD4<Double>](repeating: .zero, count: columns * rows)
-        if solid == nil {
+        if solid == nil, field.isEmpty {
             let samples = backgroundSamples(document.pieces)
             guard !samples.isEmpty else { return }
+            field = Array(repeating: .zero, count: columns * rows)
             for y in 0..<rows {
                 for x in 0..<columns {
                     let px = Double(bounds.minX + bounds.width * CGFloat(x) / CGFloat(columns - 1))
@@ -310,6 +317,23 @@ enum StitchRenderer {
 
     static func render(_ document: StitchDocument, maximumPreviewDimension: CGFloat? = nil,
                        protectedRegions: [CGRect] = []) -> CGImage? {
+        var field = [SIMD4<Double>]()
+        return render(document, maximumPreviewDimension: maximumPreviewDimension,
+                      protectedRegions: protectedRegions, field: &field)
+    }
+
+    static func renderPreview(_ document: StitchDocument, maximumPreviewDimension: CGFloat,
+                              protectedRegions: [CGRect], isCancelled: () -> Bool) -> (CGImage?, CGImage?) {
+        // Both images use the same document bounds. Keep the color field local to this pair.
+        var field = [SIMD4<Double>]()
+        let composite = render(document, maximumPreviewDimension: maximumPreviewDimension,
+                               protectedRegions: protectedRegions, field: &field)
+        guard !isCancelled() else { return (nil, nil) }
+        return (composite, renderBackground(document, maximumPreviewDimension: maximumPreviewDimension, field: &field))
+    }
+
+    private static func render(_ document: StitchDocument, maximumPreviewDimension: CGFloat?,
+                               protectedRegions: [CGRect], field: inout [SIMD4<Double>]) -> CGImage? {
         guard document.canRender else { return nil }
         let bounds = document.bounds.integral
         if let dimension = maximumPreviewDimension, (!dimension.isFinite || dimension <= 0) { return nil }
@@ -327,7 +351,7 @@ enum StitchRenderer {
         guard let base = makeContext() else { return nil }
         applyCoordinates(base)
         drawPieces(document.pieces, in: base)
-        fillBackground(document, destination: base, bounds: bounds, scale: scale)
+        fillBackground(document, destination: base, bounds: bounds, scale: scale, field: &field)
         guard let original = base.makeImage() else { return nil }
         let style = document.style
         let joins = document.joins
