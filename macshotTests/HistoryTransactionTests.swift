@@ -34,6 +34,25 @@ final class HistoryTransactionTests: XCTestCase {
         Annotation(tool: .rectangle, startPoint: .zero, endPoint: NSPoint(x: 10, y: 10), color: .red, strokeWidth: 3)
     }
 
+    func testObsoleteRecordsMatchBothTheIDAndOptionalRevision() {
+        func record(_ id: String, _ revision: String?) -> HistoryRecord {
+            HistoryRecord(id: id, fileExtension: "png", timestamp: .distantPast, pixelWidth: 1, pixelHeight: 1,
+                          hasAnnotations: nil, lastEditedAt: nil, revision: revision)
+        }
+        let first = UUID().uuidString, second = UUID().uuidString, legacy = UUID().uuidString
+        let oldRevision = UUID().uuidString, newRevision = UUID().uuidString
+        let before = [record(first, oldRevision), record(second, oldRevision), record(legacy, nil)]
+        let after = [record(legacy, nil), record(second, oldRevision), record(first, newRevision)]
+        let edited = HistoryStorage.obsoleteRecords(before, retaining: after)
+        XCTAssertEqual(edited.map(\.id), [first])
+        XCTAssertEqual(edited.first?.revision, oldRevision)
+        let migrated = HistoryStorage.obsoleteRecords(after, retaining: [record(legacy, newRevision)])
+        XCTAssertEqual(migrated.map(\.id), [legacy, second, first])
+        XCTAssertNil(migrated.first?.revision)
+        XCTAssertTrue(HistoryStorage.obsoleteRecords(before, retaining: before.reversed()).isEmpty)
+        XCTAssertEqual(HistoryStorage.obsoleteRecords(before, retaining: []).count, before.count)
+    }
+
     func testQueuedWritesOwnBothImagesAndAnnotationValues() async throws {
         let history = history()
         let image = ImageProbe.quadrantImage(width: 80, height: 60)
