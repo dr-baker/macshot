@@ -214,6 +214,22 @@ final class StitchPaperSamplerTests: XCTestCase {
         for color in palette.negative + palette.positive { assertColor(color, background) }
     }
 
+    func testTiedBinsResetBetweenOppositeEdgesAndClearWindows() throws {
+        // A tie must prefer the smaller packed RGBA key, even if it was seen second.
+        let black = SIMD4<UInt8>(0, 0, 0, 255), white = SIMD4<UInt8>(255, 255, 255, 255)
+        let upper = image(width: 512, height: 40) { x, y in
+            if x >= 320 { return .zero }
+            return y.isMultiple(of: 2) ? white : black
+        }
+        let lower = image(width: 512, height: 40) { _, _ in white }
+        let pieces = [StitchPiece(image: upper), StitchPiece(image: lower, origin: CGPoint(x: 0, y: 40))]
+        let paper = StitchPaperSampler.palette(for: .init(axis: .horizontal, position: 40, start: 0, end: 512),
+                                                pieces: pieces)
+        assertColor(try XCTUnwrap(paper.negative.first), black)
+        XCTAssertEqual(try XCTUnwrap(paper.negative.last).alphaComponent, 0)
+        for color in paper.positive { assertColor(color, white) }
+    }
+
     func testSectionColorsFollowTheSeamAndEachSheetRetainsItsOwnColor() throws {
         let colors = [SIMD4<UInt8>(240, 209, 161, 255), SIMD4(20, 30, 40, 255), SIMD4(51, 143, 115, 255)]
         let source = image(width: 768, height: 80) { x, _ in colors[x / 256] }
